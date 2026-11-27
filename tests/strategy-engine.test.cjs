@@ -1,0 +1,71 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const E=require('../strategy-engine.js');
+test('unused seed earns nothing; 20 invested from 100 and 2 earned is 2%',()=>{
+  const l=E.ledger([{type:'buy',shares:2,price:10}],11);
+  const p=E.point('tcore','2026-11-27',100,l.profit);
+  assert.equal(p.profit,2);assert.equal(p.assets,102);assert.equal(p.rate,2);
+});
+test('full liquidation keeps gains and fees; missing market price is safe when flat',()=>{
+  const l=E.ledger([{type:'buy',shares:2,price:10,fee:1},{type:'sell',shares:2,price:15,fee:1}],null);
+  assert.equal(l.profit,8);assert.equal(l.shares,0);
+  assert.equal(E.ledger([{type:'buy',shares:2,price:10}],null).profit,null);
+});
+test('multiple buy and sell cycles preserve all profits',()=>{
+  const l=E.ledger([{type:'buy',shares:10,price:10},{type:'sell',shares:10,price:12},{type:'buy',shares:5,price:20}],22);
+  assert.equal(l.profit,30);
+});
+test('moomae reinvestment counted once, fixed initial seed, inactive balances retained',()=>{
+  const [p]=E.build({date:'2026-11-27',moomae:{initial_totalSeed:99000,totalSeed:107879.06,portfolios:[{ended:true,acc_profit:8879.06},{symbol:'TQQQ',hold_qty:10,avg_price:50,seed:1000}]},prices:{TQQQ:55}});
+  assert.ok(Math.abs(p.profit-8929.06)<1e-5);assert.equal(p.seed,99000);
+});
+test('legacy moomae files without initial_totalSeed use the confirmed fixed 99000 seed',()=>{
+  const [p]=E.build({date:'2026-04-28',moomae:{totalSeed:99000,portfolios:[{symbol:'SOXL',hold_qty:10,avg_price:100}]},prices:{SOXL:110}});
+  assert.equal(p.seed,99000);assert.equal(p.profit,100);
+});
+test('VR historical seed follows dated deposits without adding deposit to profit',()=>{
+  const vr={vr_seed:'69600',vr_pool:'5000',vr_shares:'1000',vr_v_history:JSON.stringify([{deposit:4600,depositDate:'2026-11-08',cycleWeek:34,startDate:'2026-11-09'}])};
+  const a=E.build({date:'2026-11-07',vr,prices:{TQQQ:65}})[0],b=E.build({date:'2026-11-09',vr,prices:{TQQQ:65}})[0];
+  assert.equal(a.seed,65000);assert.equal(b.seed,69600);assert.equal(a.profit,b.profit);assert.equal(b.profit,400);
+});
+test('hard seed is cumulative purchases, never reduced by sales',()=>{
+  const rows=[{date:'2026-11-01',type:'buy',shares:10,price:10},{date:'2026-11-02',type:'sell',shares:10,price:12},{date:'2026-11-03',type:'buy',shares:5,price:20}];
+  const [p]=E.build({date:'2026-11-27',invest:{thard_history:rows},prices:{TQQQ:22}});
+  assert.equal(p.seed,200);assert.equal(p.profit,30);assert.equal(p.rate,15);
+});
+test('S hard stages keep independent purchase seeds, returns, and buy events',()=>{
+  const invest={shard_history:[{id:1,date:'2026-11-15',type:'buy',stage:1,shares:143,price:66.68},{id:2,date:'2026-11-20',type:'buy',stage:2,shares:285,price:30.88},{id:3,date:'2026-11-24',type:'buy',stage:2,shares:314,price:32.6}]};
+  const rows=E.build({date:'2026-11-25',invest,prices:{SOXL:32.02}});
+  assert.deepEqual(rows.map(p=>p.strategy),['shard1','shard2']);
+  assert.equal(rows[0].seed,9535.24);assert.equal(rows[1].seed,19037.2);
+  assert.ok(Math.abs(rows[0].profit+rows[1].profit+4813.6)<1e-5);
+  assert.equal(E.hardEvents(invest).filter(e=>e.strategy==='shard1').length,1);
+  assert.equal(E.hardEvents(invest).filter(e=>e.strategy==='shard2').length,2);
+  const legacy=E.upsert(E.empty(),[E.point('shard','2026-11-25',28572.44,-4813.6)]);
+  const migrated=E.migrateShard(legacy,invest);
+  assert.equal(migrated.snapshots.length,2);assert.ok(!migrated.snapshots.some(p=>p.strategy==='shard'));
+  assert.ok(Math.abs(E.aggregate(migrated.snapshots,'USD')[0].assets-(28572.44-4813.6))<1e-5);
+  assert.deepEqual(E.migrateShard(migrated,invest),migrated);
+});
+test('S hard stage cannot be guessed for unlabelled trades',()=>{
+  assert.throws(()=>E.build({date:'2026-11-25',invest:{shard_history:[{date:'2026-11-15',type:'buy',shares:1,price:10}]},prices:{SOXL:12}}));
+});
+test('seed changes affect denominator, not trade profit or past snapshots',()=>{
+  const args={date:'2026-11-27',invest:{tcc_tcore:[{date:'2026-11-01',type:'buy',shares:10,price:10}]},prices:{TQQQ:12}};
+  const a=E.build(args)[0],b=E.build({...args,changes:[{strategy:'tcore',date:'2026-11-27',amount:55000}]})[0];
+  assert.equal(a.profit,b.profit);assert.equal(b.rate,Math.round(a.rate/2*1e6)/1e6);
+});
+test('duplicate writes rejected; deliberate correction preserves previous value',()=>{
+  const p=E.point('vr','2026-11-27',100,20),db=E.upsert(E.empty(),[p]);
+  assert.throws(()=>E.upsert(db,[p]));assert.equal(db.snapshots.length,1);
+  const corrected=E.upsert(db,[{...p,profit:30,assets:130,rate:30}],true);
+  assert.equal(corrected.snapshots[0].revisions[0].profit,20);assert.equal(db.snapshots[0].profit,20);
+});
+test('currency aggregate never carries old manual data across dates',()=>{
+  const a=E.point('pension','2026-11-20',100,10),b=E.point('kstock','2026-11-27',100,20);
+  const rows=E.aggregate([a,b],'KRW');assert.equal(rows.length,2);assert.equal(rows[1].assets,120);assert.equal(rows[1].partial,true);
+});
+test('invalid or oversold ledgers fail explicitly',()=>{
+  assert.throws(()=>E.ledger([{type:'sell',shares:10,price:20}],20));
+  assert.throws(()=>E.ledger([{type:'buy',shares:1,price:'oops'}],20));
+});

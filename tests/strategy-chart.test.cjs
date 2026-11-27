@@ -1,0 +1,18 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const E=require('../strategy-engine.js'),source=fs.readFileSync(require.resolve('../strategy-trends.js'),'utf8');
+const chartCode=source.slice(source.indexOf('  function chart('),source.indexOf('  function render()'));
+const context={E,esc:s=>String(s??''),money:(n)=>'$'+n};vm.createContext(context);vm.runInContext(chartCode,context);
+test('estimated and sparse records are joined by visible lines',()=>{
+  const rows=[E.point('vr','2026-03-16',100,10,{quality:'estimated',sparse:true}),E.point('vr','2026-11-25',100,20,{quality:'estimated',sparse:true})];
+  const html=context.chart(rows,[{key:'profit',name:'수익',color:'#fff'}],'USD');
+  assert.match(html,/class="trend-series-line"/);assert.match(html,/stroke-width="2.8"/);
+});
+test('deposit and withdrawal amounts have explicit visible Korean captions',()=>{
+  const rows=[E.point('vr','2026-11-01',100,10),E.point('vr','2026-11-25',100,20)];
+  const html=context.chart(rows,[{key:'profit',name:'수익',color:'#fff'}],'USD',false,[{date:'2026-11-08',amount:4600},{date:'2026-11-09',amount:-100}]);
+  assert.match(html,/>입금 \+\$4600<\/text>/);assert.match(html,/>출금 \$-100<\/text>/);
+});
+test('explicitly missing values never become zero or a fabricated connecting line',()=>{
+  const rows=[E.point('vr','2026-11-01',100,10),E.point('vr','2026-11-02',100,null),E.point('vr','2026-11-03',100,20)];
+  assert.doesNotMatch(context.chart(rows,[{key:'profit',name:'수익',color:'#fff'}],'USD'),/class="trend-series-line"/);
+});

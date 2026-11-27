@@ -1,0 +1,27 @@
+name: Weekly strategy history
+on:
+  schedule:
+    - cron: '0 22 * * 0' # Monday 07:00 Asia/Seoul
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: strategy-history
+  cancel-in-progress: false
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Record previous US trading close
+        env:
+          GH_TOKEN: ${{ secrets.STRATEGY_GIST_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "STRATEGY_GIST_TOKEN secret is required (Gist write permission)."
+            exit 1
+          fi
+          node scripts/record-strategies.cjs --write

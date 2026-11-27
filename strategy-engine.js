@@ -1,0 +1,167 @@
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.StrategyEngine = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+  const MAIN_GIST = '4524dc65d83c480f30d15253e531b3e7';
+  const VR_GIST = 'a7f3ce217b1003560ac4a3ac66772fff';
+  const MUMAE_GIST = '41596c39240f37d3d196d42b00316d87';
+  const FILE = 'strategy_history_v1.json';
+  const STRATEGIES = [
+    ['moomae', '무매', 'USD'], ['vr', 'VR', 'USD'],
+    ['tcore', 'T코어', 'USD'], ['tcycle', 'T사이클', 'USD'],
+    ['scycle', 'S사이클', 'USD'], ['shard1', 'S하드 1차', 'USD'], ['shard2', 'S하드 2차', 'USD'],
+    ['thard', 'T하드', 'USD'], ['pension', '퇴직연금', 'KRW'], ['kstock', '국내주식', 'KRW']
+  ].map(([id, name, currency]) => ({ id, name, currency }));
+  const FIXED = { moomae: 99000, tcore: 55000, tcycle: 55000, scycle: 53713 };
+  const num = v => v !== null && v !== '' && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : null;
+  const array = v => { if (Array.isArray(v)) return v; try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } };
+  const round = n => n === null ? null : Math.round(n * 1000000) / 1000000;
+  function empty() { return { version: 1, seedChanges: [], snapshots: [] }; }
+  function validate(db) {
+    if (!db || db.version !== 1 || !Array.isArray(db.snapshots) || !Array.isArray(db.seedChanges)) throw new Error('추이 파일 형식이 올바르지 않습니다');
+    const ids = new Set([...STRATEGIES.map(s => s.id), 'shard']); // legacy combined records are migrated on load
+    for (const p of db.snapshots) {
+      if (!ids.has(p.strategy) || !/^\d{4}-\d{2}-\d{2}$/.test(p.date)) throw new Error('추이 기록의 전략·날짜 오류');
+      for (const k of ['seed', 'profit', 'assets', 'rate']) if (p[k] !== null && (typeof p[k] !== 'number' || !Number.isFinite(p[k]))) throw new Error('추이 숫자 오류');
+      if (!(p.seed === null || p.seed >= 0)) throw new Error('시드는 음수가 될 수 없습니다');
+      if (p.seed !== null && p.profit !== null && (p.assets === null || Math.abs(p.assets-p.seed-p.profit)>0.00002)) throw new Error('전략 자산과 시드·수익금 불일치');
+      if (p.seed > 0 && p.profit !== null && (p.rate === null || Math.abs(p.rate-p.profit/p.seed*100)>0.00002)) throw new Error('수익률 계산 불일치');
+    }
+    for (const e of db.seedChanges) if (!ids.has(e.strategy) || !/^\d{4}-\d{2}-\d{2}$/.test(e.date) || typeof e.amount !== 'number' || !Number.isFinite(e.amount)) throw new Error('시드 변경 기록 오류');
+    return db;
+  }
+  function seedAt(id, date, base, changes = []) {
+    return num(base) === null ? null : base + changes.filter(e => e.strategy === id && e.date <= date).reduce((s, e) => s + Number(e.amount), 0);
+  }
+  function point(id, date, seed, profit, extra = {}) {
+    seed = num(seed); profit = num(profit);
+    return { strategy: id, date, seed: round(seed), profit: round(profit), assets: seed === null || profit === null ? null : round(seed + profit), rate: seed > 0 && profit !== null ? round(profit / seed * 100) : null, quality: 'observed', ...extra };
+  }
+  // Net trade cash flow + remaining market value preserves closed-cycle gains.
+  function ledger(rows, price) {
+    let shares = 0, cashFlow = 0, buys = 0;
+    for (const r of array(rows)) {
+      const q = num(r.shares ?? r.qty), p = num(r.price);
+      if (!(q > 0) || p === null || !(p >= 0)) throw new Error('거래 수량·가격 오류');
+      const buy = r.type === 'buy' || r.type === '매수';
+      const sell = r.type === 'sell' || r.type === '매도';
+      if (!buy && !sell) throw new Error('알 수 없는 거래 유형');
+      const fee = num(r.fee) ?? 0;
+      shares += buy ? q : -q;
+      cashFlow += (buy ? -1 : 1) * q * p - fee;
+      if (buy) buys += q * p;
+    }
+    if (shares < -0.000001) throw new Error('매도 수량이 매수 수량보다 많습니다');
+    return { shares, buys, cashFlow, profit: shares === 0 ? cashFlow : num(price) > 0 ? cashFlow + shares * price : null };
+  }
+  function vrEvents(vr) {
+    const events = [];
+    for (const h of array(vr?.vr_v_history)) {
+      const details = array(h.deposits);
+      if (details.length) details.forEach((e, i) => events.push({ id: `vr-${h.cycleWeek}-${i}`, strategy: 'vr', date: e.date, amount: Number(e.amount), source: 'VR 입출금 이력' }));
+      else if (num(h.deposit)) events.push({ id: `vr-${h.cycleWeek}`, strategy: 'vr', date: h.depositDate || h.startDate, amount: Number(h.deposit), source: 'VR 입출금 이력' });
+    }
+    return events;
+  }
+  function hardEvents(invest) {
+    return ['shard','thard'].flatMap(id => array(invest?.[id+'_history']).filter(r => r.type === 'buy').map(r => {
+      if(id==='shard' && ![1,2].includes(Number(r.stage)))throw new Error('S하드 거래의 1차·2차 구분이 없습니다');
+      return {id:`${id}-${r.id}`,strategy:id==='shard'?'shard'+Number(r.stage):id,date:r.date,amount:r.shares*r.price,note:'매수금만큼 시드 증가'};
+    }));
+  }
+  function isHard(id) { return ['shard1','shard2','thard'].includes(id); }
+  function hardRows(invest,id) {
+    if(id==='shard1'||id==='shard2')return array(invest?.shard_history).filter(r=>Number(r.stage)===Number(id.at(-1)));
+    return array(invest?.thard_history);
+  }
+  function migrateShard(db, invest) {
+    validate(db);
+    if(!db.snapshots.some(p=>p.strategy==='shard'))return db;
+    if(db.seedChanges.some(e=>e.strategy==='shard'))throw new Error('기존 S하드 합산 시드 변경을 차수별로 확인해야 합니다');
+    if(array(invest?.shard_history).some(r=>![1,2].includes(Number(r.stage))))throw new Error('S하드 거래 차수 누락으로 분리할 수 없습니다');
+    const next=structuredClone(db),points=[];
+    for(const p of next.snapshots.filter(p=>p.strategy==='shard')){
+      const all=array(invest.shard_history).filter(r=>r.date<=p.date),l=ledger(all,null);
+      if(Math.abs(l.buys-p.seed)>0.02)throw new Error('S하드 원장 매수금이 기존 기록의 시드와 달라 자동 분리할 수 없습니다');
+      const price=num(p.price) ?? (p.profit!==null && l.shares>0 ? (p.profit-l.cashFlow)/l.shares : null);
+      for(const id of ['shard1','shard2']){
+        const rows=hardRows(invest,id).filter(r=>r.date<=p.date);if(!rows.length)continue;
+        const stage=ledger(rows,price);
+        points.push(point(id,p.date,stage.buys,stage.profit,{recordedAt:p.recordedAt,quality:p.quality,source:p.source,sourceVersion:p.sourceVersion,priceSource:p.priceSource,priceDate:p.priceDate,sparse:p.sparse,feesKnown:p.feesKnown,price,note:[p.note,'원장 차수별 분리'].filter(Boolean).join(' · ')}));
+      }
+    }
+    next.snapshots=next.snapshots.filter(p=>p.strategy!=='shard');
+    next.hardEvents=hardEvents(invest);
+    return upsert(next,points.filter(p=>!next.snapshots.some(x=>x.strategy===p.strategy&&x.date===p.date)));
+  }
+  function build({ date, invest, vr, moomae, prices = {}, changes = [], recordedAt = new Date().toISOString(), includeManual = false }) {
+    const result = [], meta = { recordedAt, source: 'Gist 전략 원장', priceSource: prices.source || '수동 확인 가격' };
+    const add = (id, seed, profit, extra) => result.push(point(id, date, seed, profit, { ...meta, ...extra }));
+    for (const [id, key, ticker] of [['tcore','tcc_tcore','TQQQ'],['tcycle','tcc_tcycle','TQQQ'],['scycle','sc_history','SOXL'],['shard1','shard_history','SOXL'],['shard2','shard_history','SOXL'],['thard','thard_history','TQQQ']]) {
+      if (!invest || !Array.isArray(invest[key])) continue;
+      if(key==='shard_history' && invest[key].some(r=>![1,2].includes(Number(r.stage))))throw new Error('S하드 거래 차수 누락');
+      const rows = invest[key].filter(r => r.date <= date && (key!=='shard_history'||Number(r.stage)===Number(id.at(-1))));
+      if (!rows.length) continue;
+      const l = ledger(rows, prices[ticker]);
+      const hard = isHard(id);
+      add(id, seedAt(id, date, hard ? l.buys : FIXED[id], changes), l.profit,
+        { quality: id === 'scycle' ? 'estimated' : 'observed', note: id === 'scycle' ? '현재 원장 기준 · 이전 사이클 이익 미확인' : '', priceDate: prices.dates?.[ticker] || date, price:num(prices[ticker]), feesKnown: false });
+    }
+    if (vr) {
+      const futureDeposits = vrEvents(vr).filter(e => e.date > date).reduce((s,e) => s+e.amount,0);
+      const seed = seedAt('vr', date, num(vr.vr_seed) === null ? null : num(vr.vr_seed)-futureDeposits, changes);
+      const q = num(vr.vr_shares), pool = num(vr.vr_pool);
+      add('vr', seed, q !== null && pool !== null && num(prices.TQQQ) > 0 && seed !== null ? q * prices.TQQQ + pool - num(vr.vr_seed) : null, { priceDate: prices.dates?.TQQQ || date });
+    }
+    if (moomae) {
+      const current = num(moomae.totalSeed), initial = num(moomae.initial_totalSeed);
+      let unreal = 0, complete = current !== null && (initial === null || initial === FIXED.moomae);
+      for (const p of array(moomae.portfolios).filter(p => !p.ended)) {
+        const q = num(p.hold_qty), avg = num(p.avg_price), px = num(prices[String(p.symbol).toUpperCase()]);
+        if (q === null || avg === null || (q > 0 && !(px > 0))) complete = false;
+        else if (q > 0) unreal += q * (px - avg);
+      }
+      // totalSeed already includes reinvested cycle profits. Never add acc_profit again.
+      add('moomae', FIXED.moomae, complete ? current - FIXED.moomae + unreal : null, { note: '최초 $99,000 고정 · 재투자 이익 포함', feesKnown: false });
+    }
+    if (includeManual && invest) {
+      const pensionSeed = array(invest.pension_seeds).filter(e => e.date <= date).reduce((s, e) => s + Number(e.amount), 0);
+      const holds = array(invest.pension_holdings);
+      let value = num(invest.pension_cash), complete = value !== null && holds.length > 0;
+      for (const h of holds) {
+        const px = num(prices.pension?.[h.ticker]);
+        if (!(px > 0)) complete = false;
+        else value += h.shares * px;
+      }
+      add('pension', seedAt('pension', date, pensionSeed || null, changes), complete ? value - pensionSeed : null, { note: '보유·가격 기준일 수동 확인 필요' });
+      const latest = array(invest.kstock_history).filter(h => h.date <= date).sort((a,b) => a.date.localeCompare(b.date)).at(-1);
+      if (latest) add('kstock', seedAt('kstock', latest.date, num(invest.kstock_seed), changes), Number(latest.eval) + Number(latest.cash) - Number(invest.kstock_seed), { date: latest.date, note: '국내주식 수동 입력 기준일' });
+    }
+    return result;
+  }
+  function upsert(db, points, replace = false) {
+    validate(db);
+    const next = structuredClone(db);
+    for (const p of points) {
+      const i = next.snapshots.findIndex(x => x.strategy === p.strategy && x.date === p.date);
+      if (i < 0) next.snapshots.push(p);
+      else if (replace) {
+        const prior = next.snapshots[i];
+        next.snapshots[i] = { ...p, revisions: [...(prior.revisions || []), { ...prior, revisions: undefined }] };
+      } else throw new Error(`${p.date} ${p.strategy} 기록이 이미 있습니다`);
+    }
+    next.snapshots.sort((a,b) => a.date.localeCompare(b.date) || a.strategy.localeCompare(b.strategy));
+    return validate(next);
+  }
+  function aggregate(points, currency) {
+    const ids = STRATEGIES.filter(s => s.currency === currency).map(s => s.id);
+    const dates = [...new Set(points.filter(p => ids.includes(p.strategy)).map(p => p.date))].sort();
+    return dates.map(date => {
+      const rows = points.filter(p => p.date === date && ids.includes(p.strategy) && p.assets !== null);
+      return { date, assets: rows.reduce((s,p) => s+p.assets,0), seed: rows.reduce((s,p) => s+p.seed,0), profit: rows.reduce((s,p) => s+p.profit,0), included: rows.map(p => p.strategy), partial: rows.length < ids.length };
+    });
+  }
+  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, FIXED, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, isHard, hardRows, migrateShard, build, upsert, aggregate };
+});

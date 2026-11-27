@@ -1,0 +1,27 @@
+'use strict';
+const fs=require('node:fs');
+const {E,gist,read,prices,lastFriday,write}=require('./strategy-io.cjs');
+(async()=>{
+  const args=process.argv.slice(2),publish=args.includes('--write');
+  const previewLatest=args.includes('--preview-latest');
+  if(previewLatest&&publish)throw Error('--preview-latest는 저장할 수 없습니다');
+  const dateArg=args.find(x=>/^\d{4}-\d{2}-\d{2}$/.test(x)),target=previewLatest?new Date().toISOString().slice(0,10):dateArg||lastFriday();
+  const [g,v,m,p]=await Promise.all([gist(E.MAIN_GIST),gist(E.VR_GIST),gist(E.MUMAE_GIST),prices(target)]);
+  // The live ledger can only be used for the current reporting week.
+  if(dateArg && target!==lastFriday())throw Error('과거 날짜는 현재 원장으로 기록할 수 없습니다. backfill을 사용하세요');
+  const [invest,vr,moomae,existing]=await Promise.all([read(g,'invest_data.json'),read(v,'vr_data.json'),read(m,'mumae_data.json'),read(g,E.FILE)]);
+  const db=existing?E.migrateShard(E.validate(existing),invest):E.empty();
+  const original=g.files?.[E.FILE]?.content||null;
+  // Refuse live snapshots containing trades after the valuation date.
+  for(const key of ['tcc_tcore','tcc_tcycle','sc_history','shard_history','thard_history'])if(E.array(invest[key]).some(t=>t.date>p.date))throw Error('평가일 이후 거래가 원장에 있습니다. 과거 리비전으로 기록해야 합니다');
+  for(const t of E.array(vr.vr_trades)){const d=t.year?`${t.year}-${t.date.replace('/','-')}`:t.timestamp?new Date(t.timestamp).toISOString().slice(0,10):null;if(d&&d>p.date)throw Error('VR 평가일 이후 거래 감지');}
+  for(const t of E.array(moomae.trades))if(t.usDate&&t.usDate>p.date)throw Error('무매 평가일 이후 거래 감지');
+  const points=E.build({date:p.date,invest,vr,moomae,prices:p,changes:db.seedChanges});
+  const fresh=points.filter(p=>!db.snapshots.some(x=>x.strategy===p.strategy&&x.date===p.date));
+  const next=E.upsert(db,fresh);next.vrEvents=E.vrEvents(vr);
+  next.hardEvents=E.hardEvents(invest);
+  if(!points.length||points.some(p=>p.rate===null))throw Error('계산 불가 전략이 있어 기록을 중단했습니다');
+  if(publish)await write(next,original);
+  else {const out=args.indexOf('--out');if(out>=0)fs.writeFileSync(args[out+1],JSON.stringify(next,null,2));}
+  console.log(JSON.stringify({mode:publish?'saved':'dry-run',date:p.date,added:fresh.length,strategies:points.map(p=>({strategy:p.strategy,seed:p.seed,profit:p.profit,rate:p.rate})),manualInput:'퇴직연금·국내주식은 기준일을 확인한 후 대시보드에서 기록'},null,2));
+})().catch(e=>{console.error(e.message);process.exitCode=1;});
