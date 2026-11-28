@@ -18,10 +18,12 @@ jobs:
           node-version: '24'
       - name: Record previous US trading close
         env:
-          GH_TOKEN: ${{ secrets.STRATEGY_GIST_TOKEN }}
+          GH_TOKEN: ${{ secrets.STRATEGY_GIST_TOKEN || github.token }}
+          GIST_WRITE_CONFIGURED: ${{ secrets.STRATEGY_GIST_TOKEN != '' }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "STRATEGY_GIST_TOKEN secret is required (Gist write permission)."
-            exit 1
+          if [ "$GIST_WRITE_CONFIGURED" = "true" ]; then
+            node scripts/record-strategies.cjs --write
+          else
+            echo "::warning::Dedicated Gist credential missing; validating the weekly calculation only."
+            node scripts/record-strategies.cjs
           fi
-          node scripts/record-strategies.cjs --write
