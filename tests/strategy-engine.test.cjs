@@ -86,3 +86,15 @@ test('invalid or oversold ledgers fail explicitly',()=>{
   assert.throws(()=>E.ledger([{type:'sell',shares:10,price:20}],20));
   assert.throws(()=>E.ledger([{type:'buy',shares:1,price:'oops'}],20));
 });
+test('total assets use each date’s rate and preserve gaps',()=>{
+  const rows=[E.point('vr','2026-11-01',100,0),
+    E.point('kstock','2026-11-01',50000,0),
+    E.point('vr','2026-11-02',200,0),
+    E.point('vr','2026-11-03',300,0)];
+  const totals=E.totalAssets(rows,{
+    '2026-11-01':{rate:1300,source:'test'},
+    '2026-11-03':{rate:1500,source:'test'}
+  });
+  assert.deepEqual(totals.map(p=>p.total),[180000,null,500000]);
+  assert.deepEqual(totals.map(p=>p.usd),[100,200,300]);
+});

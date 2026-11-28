@@ -29,6 +29,12 @@
       if (p.seed !== null && p.profit !== null && (p.assets === null || Math.abs(p.assets-p.seed-p.profit)>0.00002)) throw new Error('전략 자산과 시드·수익금 불일치');
       if (p.seed > 0 && p.profit !== null && (p.rate === null || Math.abs(p.rate-p.profit/p.seed*100)>0.00002)) throw new Error('수익률 계산 불일치');
     }
+    if (db.fxRates !== undefined) {
+      for (const [date, quote] of Object.entries(db.fxRates)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !quote || !Number.isFinite(quote.rate)
+            || quote.rate <= 0 || typeof quote.source !== 'string') throw new Error('환율 기록 오류');
+      }
+    }
     for (const e of db.seedChanges) if (!ids.has(e.strategy) || !/^\d{4}-\d{2}-\d{2}$/.test(e.date) || typeof e.amount !== 'number' || !Number.isFinite(e.amount)) throw new Error('시드 변경 기록 오류');
     return db;
   }
@@ -155,10 +161,10 @@
     next.snapshots.sort((a,b) => a.date.localeCompare(b.date) || a.strategy.localeCompare(b.strategy));
     return validate(next);
   }
-  function aggregate(points, currency) {
+  function aggregate(points, currency, valuationDates = null) {
     const ids = STRATEGIES.filter(s => s.currency === currency).map(s => s.id);
     const history = points.filter(p => ids.includes(p.strategy)).slice().sort((a,b)=>a.date.localeCompare(b.date));
-    const dates = [...new Set(history.map(p => p.date))];
+    const dates = valuationDates ?? [...new Set(history.map(p => p.date))];
     const recorded = new Set(history.map(p => p.strategy)), latest = new Map();
     let cursor=0;
     return dates.map(date => {
@@ -166,7 +172,7 @@
       const rows=ids.filter(id=>latest.has(id)).map(id=>latest.get(id));
       const unknown=rows.filter(p=>!['assets','seed','profit'].every(k=>Number.isFinite(p[k]))).map(p=>p.strategy);
       const sources=rows.map(p=>({strategy:p.strategy,date:p.date,carried:p.date<date,ageDays:Math.round((Date.parse(date)-Date.parse(p.date))/86400000)}));
-      const sum=key=>unknown.length?null:round(rows.reduce((s,p)=>s+p[key],0));
+      const sum=key=>unknown.length || !rows.length ? null : round(rows.reduce((s,p)=>s+p[key],0));
       return {date,assets:sum('assets'),seed:sum('seed'),profit:sum('profit'),included:rows.map(p=>p.strategy),sources,
         carried:sources.filter(s=>s.carried).map(s=>s.strategy),unknown,
         beforeFirstRecord:ids.filter(id=>recorded.has(id)&&!latest.has(id)),unrecorded:ids.filter(id=>!recorded.has(id)),
@@ -174,5 +180,18 @@
         quality:rows.some(p=>p.quality==='estimated')?'estimated':'observed'};
     });
   }
-  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, FIXED, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, isHard, hardRows, migrateShard, build, upsert, aggregate };
+  function totalAssets(points, fxRates = {}) {
+    const dates = [...new Set(points.map(p => p.date))].sort();
+    const krw = aggregate(points, 'KRW', dates), usd = aggregate(points, 'USD', dates);
+    return dates.map((date, i) => {
+      const fx = fxRates[date], rate = num(fx?.rate);
+      const left = krw[i], right = usd[i];
+      const total = left.assets !== null && right.assets !== null && rate > 0
+        ? round(left.assets + right.assets * rate) : null;
+      return {date, krw: left.assets, usd: right.assets, total, rate, fxSource: fx?.source,
+        partial: left.partial || right.partial,
+        quality: left.quality === 'estimated' || right.quality === 'estimated' ? 'estimated' : 'observed'};
+    });
+  }
+  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, FIXED, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
 });

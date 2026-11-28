@@ -59,3 +59,6 @@ node scripts/record-strategies.cjs --write
 ## 배포 전 승인
 
 이 작업은 로컬 기능 검증까지만 수행한다. 사용자 승인 후 기본 브랜치 반영 및 GitHub Pages 배포, 검토한 복원 후보의 Gist 반영, 전용 토큰을 이용한 주간 기록 활성화를 진행한다. 로컬 브랜치를 기본 브랜치로 합치기 전에 원격 최신 변경을 확인한다.
+## 총자산 환율
+
+총자산은 기록일에 함께 저장한 USD/KRW를 우선 사용한다. 기존 이력은 [Federal Reserve H.10](https://www.federalreserve.gov/releases/h10/hist/dat00_ko.htm)의 해당 날짜 자료를 사용하며, 해당 날짜 환율 또는 자산 통화가 빠진 경우 총합은 공백으로 표시한다. 가장 최근 시세를 과거 구간에 소급하지 않는다.

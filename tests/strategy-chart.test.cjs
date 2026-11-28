@@ -16,3 +16,10 @@ test('explicitly missing values never become zero or a fabricated connecting lin
   const rows=[E.point('vr','2026-11-01',100,10),E.point('vr','2026-11-02',100,null),E.point('vr','2026-11-03',100,20)];
   assert.doesNotMatch(context.chart(rows,[{key:'profit',name:'수익',color:'#fff'}],'USD'),/class="trend-series-line"/);
 });
+test('combined chart has a separate USD axis and skips connecting estimated points',()=>{
+  const rows=[{date:'2026-11-01',usd:100,krw:10000,total:140000,quality:'estimated'},
+    {date:'2026-11-08',usd:120,krw:11000,total:166000,quality:'estimated'}];
+  const html=context.chart(rows,[{key:'total',name:'총액',color:'#fff'},{key:'usd',name:'달러',color:'#fff',currency:'USD'}],'KRW');
+  assert.match(html,/>USD<\/text>/);
+  assert.doesNotMatch(html,/class="trend-series-line"/);
+});

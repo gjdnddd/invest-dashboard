@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs');
-const {E,gist,read,prices,lastFriday,write}=require('./strategy-io.cjs');
+const {E,gist,read,prices,quote,lastFriday,write}=require('./strategy-io.cjs');
 (async()=>{
   const args=process.argv.slice(2),publish=args.includes('--write');
   const previewLatest=args.includes('--preview-latest');
@@ -20,6 +20,11 @@ const {E,gist,read,prices,lastFriday,write}=require('./strategy-io.cjs');
   const fresh=points.filter(p=>!db.snapshots.some(x=>x.strategy===p.strategy&&x.date===p.date));
   const next=E.upsert(db,fresh);next.vrEvents=E.vrEvents(vr);
   next.hardEvents=E.hardEvents(invest);
+  if(!next.fxRates?.[p.date]) {
+    const fx=await quote('KRW=X',p.date);
+    if(fx.date!==p.date) throw Error('같은 평가일의 USD/KRW 환율을 확인하지 못했습니다');
+    next.fxRates={...next.fxRates,[p.date]:{rate:fx.close,source:'Yahoo Finance USD/KRW 일별 관측'}};
+  }
   if(!points.length||points.some(p=>p.rate===null))throw Error('계산 불가 전략이 있어 기록을 중단했습니다');
   if(publish)await write(next,original);
   else {const out=args.indexOf('--out');if(out>=0)fs.writeFileSync(args[out+1],JSON.stringify(next,null,2));}
