@@ -119,7 +119,7 @@
   function chart(rows, series, currency, rate = false, events = []) {
     const valid = rows.filter(p=>series.some(s=>Number.isFinite(p[s.key])));
     if (!valid.length) return '<p class="trend-empty">아직 기록이 없습니다</p>';
-    const W=360,H=events.length?270:220,L=64,R=14,T=events.length?85:28,B=42;
+    const W=360,H=events.length?270:220,L=84,R=14,T=events.length?85:28,B=42;
     const times=valid.map(p=>Date.parse(p.date+'T00:00:00Z'));
     const minX=Math.min(...times),maxX=Math.max(...times),span=maxX-minX||86400000;
     const vals=valid.flatMap(p=>series.map(s=>p[s.key]).filter(Number.isFinite));
@@ -157,7 +157,15 @@
     $('trend-rate-chart').innerHTML=chart(rows,[{key:'rate',name:'시드 대비 수익률',color:'#fbbf24'}],s.currency,true,events);
     $('trend-events').innerHTML=events.sort((a,b)=>a.date.localeCompare(b.date)).map(e=>`<li>${esc(e.date)} · ${e.note?.includes('매수')?'매수':e.amount>0?'입금':'출금'} ${e.amount>0?'+':''}${money(e.amount,s.currency)} ${esc(e.note||e.source||'')}</li>`).join('')||'<li>확인된 시드 변경 없음</li>';
     $('trend-records').innerHTML=rows.slice().reverse().slice(0,100).map(p=>`<tr><td>${esc(p.date)}<small>${p.quality==='estimated'?'추정':p.sparse?'비정기 관측':'관측'}${p.feesKnown===false?' · 비용 미확인':''}</small></td><td>${money(p.seed,s.currency)}</td><td>${money(p.profit,s.currency)}</td><td>${p.rate===null?'—':p.rate.toFixed(2)+'%'}</td></tr>`).join('');
-    for(const c of ['USD','KRW']) $('trend-aggregate-'+c).innerHTML=chart(E.aggregate(db.snapshots,c).filter(filter),[{key:'assets',name:'기록된 전략의 자산 합계',color:c==='USD'?'#60a5fa':'#34d399'}],c);
+    for(const c of ['USD','KRW']) {
+      const totals=E.aggregate(db.snapshots,c).filter(filter),name=id=>E.STRATEGIES.find(s=>s.id===id).name;
+      const table=totals.slice().reverse().slice(0,100).map(p=>{
+        const sourceText=p.sources.map(src=>`${esc(name(src.strategy))} ${esc(src.date)}${src.carried?` · ${src.ageDays}일 전 기록`:''}`).join('<br>');
+        const notes=[p.beforeFirstRecord.length?'첫 기록 이전: '+p.beforeFirstRecord.map(name).join(', '):'',p.unrecorded.length?'기록 없음: '+p.unrecorded.map(name).join(', '):'',p.unknown.length?'평가 누락: '+p.unknown.map(name).join(', '):''].filter(Boolean).join(' / ');
+        return `<tr><td>${esc(p.date)}</td><td>${money(p.assets,c)}</td><td style="white-space:normal;min-width:180px;text-align:left">${sourceText}${notes?'<small>'+esc(notes)+'</small>':''}</td></tr>`;
+      }).join('');
+      $('trend-aggregate-'+c).innerHTML=chart(totals,[{key:'assets',name:'기준일별 전략 자산 합계',color:c==='USD'?'#60a5fa':'#34d399'}],c)+`<details><summary>${c} 합산 기준일·사용 기록 확인</summary><div class="trend-table-wrap"><table class="trend-table"><thead><tr><th>합산 기준일</th><th>합계</th><th>전략별 기록 기준일</th></tr></thead><tbody>${table}</tbody></table></div></details>`;
+    }
   }
   const tab=document.createElement('button');tab.className='tab-btn flex-shrink-0 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 border-transparent text-[#64748b]';tab.dataset.tab='trends';tab.textContent='전략추이';
   $('tab-scroll-wrap').insertBefore(tab,$('tab-scroll-wrap').children[1]);
@@ -170,7 +178,7 @@
   const section=document.createElement('div');section.id='tab-trends';section.className='tab-content hidden space-y-3';
   section.innerHTML=`<div class="trend-card"><h2>전략추이</h2><p>배정 시드 대비 전략이 만든 수익을 기록합니다. 미사용 시드의 외부 운용 수익은 포함하지 않습니다.</p><div class="trend-actions"><button id="trend-load">최신 자료 불러오기</button><button id="trend-save">현재 관측값 기록</button><button id="trend-export">이력 내보내기</button></div><p id="trend-status" role="status" aria-live="polite">전략추이 탭을 열면 이력을 불러옵니다</p><details><summary>기록 전 미리보기</summary><p id="trend-price-note"></p><label class="trend-check"><input type="checkbox" id="trend-include-kr"> 퇴직연금의 보유·가격과 국내주식 입력값도 확인했습니다</label><div id="trend-preview"></div><p>하드 시드 = 누적 매수금. 매도해도 시드는 유지됩니다. 비용이 원장에 없는 전략은 비용 미반영 손익입니다.</p></details></div>
   <div class="trend-card"><h3>전략별 성과</h3><div class="trend-actions"><select id="trend-strategy" aria-label="전략">${E.STRATEGIES.map(s=>`<option value="${s.id}">${s.name}</option>`).join('')}</select><select id="trend-period" aria-label="조회 기간"><option value="0">전체 기간</option><option value="3">최근 3개월</option><option value="6">최근 6개월</option><option value="12">최근 1년</option></select></div><div id="trend-money-chart"></div><div id="trend-rate-chart"></div><p>기록된 값을 선으로 연결합니다. 기록 사이의 선은 추세를 보여주며, 추정 여부는 기록표에서 확인할 수 있습니다.</p><h3>시드 변경</h3><ul id="trend-events"></ul></div>
-  <details class="trend-card"><summary>달러·원화 전략 합산</summary><p>동일 날짜에 기록된 전략만 합산합니다. 전체 자산이 아닙니다. 부분 합산 여부와 포함 전략은 각 기록에서 확인할 수 있습니다.</p><div id="trend-aggregate-USD"></div><div id="trend-aggregate-KRW"></div></details>
+  <details class="trend-card"><summary>달러·원화 전략 합산</summary><p>각 합산 기준일 이전의 전략별 최신 기록을 모아 합산합니다. 당일 기록이 없으면 이전 값을 유지하므로 모든 전략을 같은 날 평가한 금액은 아닙니다. 사용한 기록의 날짜와 경과일은 아래 표에서 확인할 수 있습니다. 첫 기록 이전 전략과 기록이 없는 전략은 제외하며 별도로 표시합니다.</p><div id="trend-aggregate-USD"></div><div id="trend-aggregate-KRW"></div></details>
   <details class="trend-card"><summary>시드 증감 기록</summary><p>증가분은 양수, 감소분은 음수로 입력합니다. 무매는 최초 시드 고정, VR은 VR 대시보드 입출금 이력을 사용합니다.</p><form id="trend-seed-form"><select id="trend-seed-strategy" aria-label="시드 변경 전략">${E.STRATEGIES.filter(s=>!['moomae','vr'].includes(s.id)).map(s=>`<option value="${s.id}">${s.name}</option>`).join('')}</select><input type="date" id="trend-seed-date" required aria-label="적용일"><input type="number" step="0.01" id="trend-seed-amount" required placeholder="시드 증감액 (+/−)" aria-label="시드 증감액"><input id="trend-seed-note" maxlength="200" placeholder="변경 사유" aria-label="변경 사유"><button type="submit">시드 변경 저장</button></form></details>
   <details class="trend-card"><summary>선택 전략 기록표 · 최근 100개</summary><div class="trend-table-wrap"><table class="trend-table"><thead><tr><th>기준일</th><th>시드</th><th>누적 수익</th><th>수익률</th></tr></thead><tbody id="trend-records"></tbody></table></div></details>`;
   $('tab-overview').parentNode.appendChild(section);

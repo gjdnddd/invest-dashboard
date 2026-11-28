@@ -61,9 +61,26 @@ test('duplicate writes rejected; deliberate correction preserves previous value'
   const corrected=E.upsert(db,[{...p,profit:30,assets:130,rate:30}],true);
   assert.equal(corrected.snapshots[0].revisions[0].profit,20);assert.equal(db.snapshots[0].profit,20);
 });
-test('currency aggregate never carries old manual data across dates',()=>{
+test('aggregate carries the latest prior observation with its original date',()=>{
   const a=E.point('pension','2026-11-20',100,10),b=E.point('kstock','2026-11-27',100,20);
-  const rows=E.aggregate([a,b],'KRW');assert.equal(rows.length,2);assert.equal(rows[1].assets,120);assert.equal(rows[1].partial,true);
+  const rows=E.aggregate([a,b],'KRW');assert.equal(rows.length,2);assert.equal(rows[1].assets,230);assert.equal(rows[1].partial,false);
+  assert.deepEqual(rows[1].sources,[{strategy:'pension',date:'2026-11-20',carried:true,ageDays:7},{strategy:'kstock',date:'2026-11-27',carried:false,ageDays:0}]);
+  assert.equal(a.date,'2026-11-20');
+});
+test('a VR-only observation never drops other previously recorded dollar strategies',()=>{
+  const points=[E.point('vr','2026-11-20',100,10),E.point('tcore','2026-11-20',100,20),E.point('vr','2026-11-23',100,5)];
+  const rows=E.aggregate(points,'USD');assert.equal(rows[0].assets,230);assert.equal(rows[1].assets,225);
+  assert.ok(rows[1].carried.includes('tcore'));
+});
+test('aggregation does not use future data or confuse pre-history with no records',()=>{
+  const rows=E.aggregate([E.point('kstock','2026-11-27',100,20),E.point('pension','2026-11-20',100,10)],'KRW');
+  assert.equal(rows[0].assets,110);assert.deepEqual(rows[0].beforeFirstRecord,['kstock']);assert.deepEqual(rows[0].unrecorded,[]);
+  const usd=E.aggregate([E.point('vr','2026-11-20',100,10)],'USD')[0];
+  assert.ok(usd.unrecorded.includes('thard'));assert.deepEqual(usd.beforeFirstRecord,[]);
+});
+test('an explicit unknown latest observation breaks the aggregate instead of hiding a strategy',()=>{
+  const rows=E.aggregate([E.point('pension','2026-11-20',100,10),E.point('pension','2026-11-21',100,null),E.point('kstock','2026-11-22',100,20)],'KRW');
+  assert.equal(rows[2].assets,null);assert.deepEqual(rows[2].unknown,['pension']);
 });
 test('invalid or oversold ledgers fail explicitly',()=>{
   assert.throws(()=>E.ledger([{type:'sell',shares:10,price:20}],20));
