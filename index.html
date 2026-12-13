@@ -3181,7 +3181,9 @@
     if (v2 === 0) {
       const v1 = parseFloat(d.vr_v1) || 0;
       const g  = parseFloat(d.vr_g)  || 10;
-      v2    = v1 + pool / g;
+      // 롤오버 공식: V1 + Pool/G + (평가금 - V1)/(2√G). 시세가 없으면 평가금 항은 생략
+      const evalNow = shares * tqqq;
+      v2    = v1 + pool / g + (evalNow > 0 ? (evalNow - v1) / (2 * Math.sqrt(g)) : 0);
       vlow  = v2 * 0.85;
       vhigh = v2 * 1.15;
     }
