@@ -490,6 +490,10 @@
         </div>
       </div>
 
+      <!-- 총자산 지도 (스냅샷이 없어도 보임 · 내용은 renderNetworth가 그림) -->
+      <div id="nw-card" class="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden"
+           onfocusout="setTimeout(() => { if (nwPending) renderNetworth(); }, 0)"></div>
+
       <div id="assets-content" class="hidden space-y-3">
 
         <!-- 총자산 요약 -->
@@ -1169,6 +1173,9 @@
 
   </div><!-- /p-4 -->
 
+  <!-- 계산 모듈: 아래 본문 스크립트가 시작할 때 바로 쓰므로 먼저 불러온다 -->
+  <script src="strategy-engine.js"></script>
+  <script src="networth-engine.js"></script>
   <script>
   // ══════════════════════════════════
   // 탭 전환
@@ -2532,6 +2539,7 @@
     if (!statusEl || !contentEl) return;
     const clearBtn = document.getElementById('assets-clear-btn');
     if (clearBtn) clearBtn.classList.toggle('hidden', !assetsSnapshot);
+    renderNetworth();
     if (!assetsSnapshot) {
       statusEl.textContent = 'meritz_history JSON 업로드 필요';
       contentEl.classList.add('hidden');
@@ -2681,6 +2689,395 @@
     const v = parseFloat(value) || 0;
     localStorage.setItem(key, v.toString());
     renderAssetsTab();
+  }
+
+  // ══════════════════════════════════
+  // 총자산 지도 (순자산 · 세 층 막대 · 전략 예수금 나누기)
+  // - 계산은 networth-engine.js, 전략 숫자는 이 화면의 기존 값(calcPosition, 예수금, VR·무매 Gist, 퇴직연금, 국장)을 그대로 쓴다.
+  // - 부동산·대출·할당·채권예금·계좌연결은 localStorage(networth_*)에 두고 Gist invest_data.json에 동기화한다. 저장소에는 넣지 않는다.
+  // ══════════════════════════════════
+  const NW_KEYS   = ['networth_realestate', 'networth_loans', 'networth_alloc', 'networth_bonds', 'networth_acct_map'];
+  const NW_COLORS = { residence: '#d97706', invest: '#3b82f6', cash: '#10b981' };  // 다크 표면 #1e293b 대비 검증
+  const NW_LABELS = { residence: '실거주', invest: '투자', cash: '현금' };
+  const NW_STALE_DAYS = 90;
+  let nwInputsOpen = false;
+  let nwPending = false;
+
+  function nwGet(k, def) {
+    try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v ?? def; } catch (_) { return def; }
+  }
+  function nwSet(k, v) {
+    localStorage.setItem(k, JSON.stringify(v));
+    renderNetworth(true);
+    pushInvestData();
+  }
+  function nwEsc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function nwId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function nwW(v) { return v === null || v === undefined ? '--' : '₩' + Math.round(v).toLocaleString('ko-KR'); }
+  function nwShort(v) {
+    if (v === null || v === undefined) return '--';
+    const a = Math.abs(v), sign = v < 0 ? '−' : '';
+    if (a >= 1e8) return sign + (a / 1e8).toFixed(2) + '억';
+    if (a >= 1e4) return sign + Math.round(a / 1e4).toLocaleString('ko-KR') + '만';
+    return sign + Math.round(a).toLocaleString('ko-KR') + '원';
+  }
+  function nwUpdated(ms) {
+    if (!ms) return '<span class="text-[#64748b]">수정일 없음</span>';
+    const days = Math.floor((Date.now() - ms) / 86400000);
+    const d = new Date(ms).toLocaleDateString('ko-KR');
+    return days > NW_STALE_DAYS
+      ? `<span class="text-amber-400">${d} 수정 · ${days}일 지남</span>`
+      : `<span class="text-[#64748b]">${d} 수정</span>`;
+  }
+
+  // 퇴직연금: 평가액(보유×가격 + 예수금), 원금(보유×평단 + 예수금). 가격 없는 종목이 있으면 평가액 null.
+  function nwPension() {
+    const holdings = getPensionHoldings(), prices = getPensionPrices();
+    const cash = parseFloat(localStorage.getItem('pension_cash') || '0') || 0;
+    const missing = holdings.some(h => h.shares > 0 && !(prices[h.ticker] > 0));
+    const evalValue = missing ? null : holdings.reduce((s, h) => s + h.shares * (prices[h.ticker] || 0), 0) + cash;
+    const principal = holdings.reduce((s, h) => s + h.shares * (h.avg_price || 0), 0) + cash;
+    const seed = getPensionSeeds().reduce((s, r) => s + (r.amount || 0), 0);
+    return { evalValue, principal, cash, seed };
+  }
+
+  // 전략별 숫자 (평가 기준 = 평가액 + 예수금, 원금 기준 = 매수금 + 예수금). 기존 화면 계산을 그대로 쓴다.
+  function nwStrategyRows() {
+    const F = (window.StrategyEngine && StrategyEngine.FIXED) || {};
+    const tqqq = parseFloat(localStorage.getItem('tcc_tqqq_price') || '0');
+    const soxl = parseFloat(localStorage.getItem('sc_soxl_price')  || '0');
+    const hist = k => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch (_) { return []; } };
+    const evalOf = (shares, px, cash) => shares > 0 && !(px > 0) ? null : shares * (px || 0) + cash;
+    const rows = [];
+
+    const tc = calcPosition(hist('tcc_tcore')), ts = calcPosition(hist('tcc_tcycle'));
+    const tccCash = parseFloat(localStorage.getItem('tcc_cash') || '0') || 0;
+    rows.push({ id: 'tcc', name: 'TCC (T코어+T사이클)', currency: 'USD', seed: (F.tcore || 0) + (F.tcycle || 0),
+      evalValue: evalOf(tc.currentShares + ts.currentShares, tqqq, tccCash),
+      principal: tc.costBasis + ts.costBasis + tccCash, ledgerCash: tccCash });
+
+    const sc = calcPosition(hist('sc_history'));
+    const scCash = parseFloat(localStorage.getItem('sc_cash') || '0') || 0;
+    rows.push({ id: 'scycle', name: 'S사이클', currency: 'USD', seed: F.scycle ?? null,
+      evalValue: evalOf(sc.currentShares, soxl, scCash), principal: sc.costBasis + scCash, ledgerCash: scCash });
+
+    if (vrGistData) {
+      const sh = parseFloat(vrGistData.vr_shares) || 0, pool = parseFloat(vrGistData.vr_pool) || 0;
+      const vrSeed = NetworthEngine.num(vrGistData.vr_seed);
+      rows.push({ id: 'vr', name: 'VR', currency: 'USD', seed: vrSeed, evalValue: evalOf(sh, tqqq, pool),
+        principal: vrSeed, ledgerCash: pool, note: '원금 = 입금 누계(VR은 평단 기록 없음)' });
+    } else {
+      rows.push({ id: 'vr', name: 'VR', currency: 'USD', seed: null, evalValue: null, principal: null, ledgerCash: null, note: 'VR 자료 없음 · 전략현황 탭에서 불러오기' });
+    }
+
+    if (mumaeGistData) {
+      const active = (mumaeGistData.portfolios || []).filter(p => !p.ended);
+      const cost = active.reduce((s, p) => s + p.hold_qty * (p.avg_price || 0), 0);
+      const total = NetworthEngine.num(mumaeGistData.totalSeed) ?? active.reduce((s, p) => s + (p.seed || 0), 0);
+      let ev = 0, ok = true;
+      active.forEach(p => {
+        const px = (p.symbol || '').toUpperCase() === 'SOXL' ? soxl : tqqq;
+        if (p.hold_qty > 0 && !(px > 0)) ok = false; else ev += p.hold_qty * px;
+      });
+      rows.push({ id: 'mumae', name: '무매', currency: 'USD', seed: F.moomae ?? null,
+        evalValue: ok ? ev + (total - cost) : null, principal: total, ledgerCash: total - cost, note: '원금 = 현재 시드(재투자 이익 포함)' });
+    } else {
+      rows.push({ id: 'mumae', name: '무매', currency: 'USD', seed: F.moomae ?? null, evalValue: null, principal: null, ledgerCash: null, note: '무매 자료 없음 · 전략현황 탭에서 불러오기' });
+    }
+
+    for (const [id, key, px, name] of [['thard', 'thard_history', tqqq, 'T하드'], ['shard', 'shard_history', soxl, 'S하드']]) {
+      const h = hist(key);
+      if (!h.length) continue;
+      const pos = calcPosition(h);
+      const buys = h.filter(r => r.type === 'buy').reduce((s, r) => s + r.shares * r.price, 0);
+      rows.push({ id, name, currency: 'USD', seed: buys, evalValue: evalOf(pos.currentShares, px, 0),
+        principal: pos.costBasis, ledgerCash: null, note: '시드 = 누적 매수금 · 예수금 없음' });
+    }
+
+    const pen = nwPension();
+    rows.push({ id: 'pension', name: '퇴직연금', currency: 'KRW', seed: pen.seed || null,
+      evalValue: pen.evalValue, principal: pen.principal, ledgerCash: pen.cash, ownAccountCash: true,
+      note: pen.evalValue === null ? '퇴직연금 가격 없음' : '예수금은 퇴직연금 계좌 안 현금(스냅샷 밖)' });
+
+    const kLatest = [...getKstockHistory()].sort((a, b) => b.date.localeCompare(a.date))[0];
+    const kSeed = NetworthEngine.num(localStorage.getItem('kstock_seed'));
+    rows.push(kLatest
+      ? { id: 'kstock', name: '국장', currency: 'KRW', seed: kSeed, evalValue: (kLatest.eval || 0) + (kLatest.cash || 0),
+          principal: kSeed, ledgerCash: kLatest.cash || 0, note: `원금 = 시드(매수금 기록 없음) · ${kLatest.date} 기준` }
+      : { id: 'kstock', name: '국장', currency: 'KRW', seed: kSeed, evalValue: null, principal: null, ledgerCash: null, note: '국장 기록 없음' });
+    return rows;
+  }
+
+  function nwBar(label, layer, max, extra = '') {
+    if (!layer || !layer.ok) {
+      return `<div class="mb-3">
+        <div class="flex justify-between text-[11px] mb-1"><span class="text-[#94a3b8]">${label}</span><span class="text-[#64748b]">자료 없음${layer?.reason ? ' · ' + nwEsc(layer.reason) : ''}</span></div>
+        <div class="h-5 rounded bg-[#0f172a] border border-dashed border-[#334155]"></div></div>`;
+    }
+    const segs = ['residence', 'invest', 'cash'].map(k => {
+      const v = layer[k];
+      const w = max > 0 ? Math.max(0, v) / max * 100 : 0;
+      if (w <= 0) return '';
+      return `<div class="h-full first:rounded-l last:rounded-r" style="width:${w}%;background:${NW_COLORS[k]}" title="${label} · ${NW_LABELS[k]} ${nwW(v)}"></div>`;
+    }).join('');
+    const detail = ['residence', 'invest', 'cash'].map(k => `${NW_LABELS[k]} ${nwShort(layer[k])}`).join(' · ');
+    return `<div class="mb-3">
+      <div class="flex justify-between text-[11px] mb-1"><span class="text-[#94a3b8]">${label}</span><span class="font-semibold" title="${nwW(layer.total)}">${nwShort(layer.total)}${extra}</span></div>
+      <div class="h-5 flex gap-[2px] rounded overflow-hidden bg-[#0f172a]">${segs}</div>
+      <p class="text-[10px] text-[#64748b] mt-1">${detail}</p></div>`;
+  }
+
+  function renderNetworth(force) {
+    const card = document.getElementById('nw-card');
+    if (!card || !window.NetworthEngine) return;
+    // 입력 중에는 다시 그리지 않는다(값 업데이트로 입력칸이 지워지지 않게). 포커스가 빠지면 그린다.
+    const act = document.activeElement;
+    if (!force && act && card.contains(act) && /INPUT|SELECT/.test(act.tagName)) { nwPending = true; return; }
+    nwPending = false;
+    const E = NetworthEngine;
+    const snap = assetsSnapshot;
+    const fx = getUsdKrwRate();
+    const re = nwGet('networth_realestate', { items: [] }).items || [];
+    const loans = nwGet('networth_loans', { items: [] }).items || [];
+    const allocIn = nwGet('networth_alloc', {});
+    const bonds = nwGet('networth_bonds', { items: [] }).items || [];
+    const acctMap = nwGet('networth_acct_map', { map: {} }).map || {};
+
+    const pen = nwPension();
+    const actual = E.actualLayer({ snapshot: snap, pensionValue: pen.evalValue, realEstate: re, loans });
+    const alloc = E.allocLayer(allocIn);
+    const rows = E.strategyRowsKrw(nwStrategyRows(), fx);
+    const assigned = E.assignedLayer(rows, fx);
+    const waiting = E.waitingFunds(alloc, assigned);
+    const splits = E.splitStrategyCash(rows, snap, acctMap, fx);
+    const check = E.reserveCheck({ splits, snapshot: snap, manualBonds: bonds });
+    const principal = E.snapshotPrincipal(snap, fx);
+
+    const max = Math.max(...[actual, alloc, assigned].filter(l => l && l.ok).map(l => l.total), 0);
+    const reTotal = re.reduce((s, r) => s + (Number(r.value) || 0), 0);
+    const loanTotal = loans.reduce((s, l) => s + (Number(l.balance) || 0), 0);
+
+    // ── 맨 위 숫자
+    const top = actual.ok
+      ? `<p class="text-[22px] font-bold leading-tight" title="${nwW(actual.netWorth)}">${nwW(actual.netWorth)}</p>
+         <p class="text-[10px] text-[#64748b] mt-0.5">순자산 = 금융자산 ${nwShort(actual.financial)} + 부동산 ${nwShort(actual.realEstateTotal)} − 대출 ${nwShort(actual.loanTotal)}</p>`
+      : `<p class="text-[22px] font-bold leading-tight text-[#64748b]">자료 없음</p>
+         <p class="text-[10px] text-[#64748b] mt-0.5">${nwEsc(actual.reason)}${!snap ? ' · 아래 자산현황에서 meritz_history JSON 업로드' : ''}</p>`;
+    const tile = (k, v) => `<div class="bg-[#0f172a] rounded-lg p-2.5">
+        <p class="text-[10px] text-[#64748b] mb-0.5 flex items-center gap-1"><span class="inline-block w-2 h-2 rounded-sm" style="background:${NW_COLORS[k]}"></span>${NW_LABELS[k]}</p>
+        <p class="text-[12px] font-semibold" title="${actual.ok ? nwW(v) : ''}">${actual.ok ? nwShort(v) : '--'}</p></div>`;
+    const loanNote = loans.length
+      ? `대출 합계 ${nwW(loanTotal)} (${loans.map(l => nwEsc(l.name || '이름 없음') + ' ' + nwShort(Number(l.balance) || 0)).join(', ')})`
+      : '대출 없음';
+    const reality = actual.ok ? `
+      <div class="grid grid-cols-2 gap-2 mt-2">
+        <div class="bg-[#0f172a] rounded-lg p-2.5"><p class="text-[10px] text-[#64748b] mb-0.5">총평가자산 (금융)</p><p class="text-[12px] font-semibold">${nwShort(actual.financial)}</p></div>
+        <div class="bg-[#0f172a] rounded-lg p-2.5"><p class="text-[10px] text-[#64748b] mb-0.5">총원금 (매수금+예수금)</p>
+          <p class="text-[12px] font-semibold">${principal && principal.total !== null ? nwShort(principal.total + pen.principal) : '원금 미확인'}</p>
+          ${principal && principal.unknown.length ? `<p class="text-[9px] text-[#64748b] mt-0.5">미확인: ${principal.unknown.map(nwEsc).join(', ')}${principal.knownTotal !== null ? ' · 확인분 ' + nwShort(principal.knownTotal + pen.principal) : ''}</p>` : ''}
+          ${principal && principal.noFx ? '<p class="text-[9px] text-[#64748b] mt-0.5">환율 없음</p>' : ''}</div>
+      </div>
+      ${Math.abs(actual.snapDiff) >= 1 ? `<p class="text-[9px] text-amber-400 mt-1">스냅샷 총자산과 계좌 합계가 ${nwW(actual.snapDiff)} 다릅니다 (막대는 계좌 합계 기준)</p>` : ''}` : '';
+
+    // ── 대기자금 점검
+    let checkHtml;
+    if (!check.ok) {
+      checkHtml = `<p class="text-[10px] text-[#64748b]">자료 없음 · ${nwEsc(check.reason)}</p>`;
+    } else {
+      const b = check.breakdown;
+      const color = check.mismatch ? 'text-red-400' : 'text-green-400';
+      const names = id => (rows.find(r => r.id === id) || {}).name || id;
+      checkHtml = `
+        <div class="flex justify-between text-[11px]"><span class="text-[#94a3b8]">외부 운용분 합계 (전략 예수금 − 계좌 안 현금)</span><span>${nwShort(check.outsideTotal)}</span></div>
+        <div class="flex justify-between text-[11px]"><span class="text-[#94a3b8]">실제 채권·예금 잔액</span><span>${nwShort(check.actual)}</span></div>
+        <p class="text-[9px] text-[#64748b]">SGOV ${nwShort(b.sgov)} + 단기통안채 ${nwShort(b.tongan)} + 미국초단기국채 ${nwShort(b.usBond)} + 달러예수금 ${nwShort(b.fxDep)} + 직접 입력 ${nwShort(b.manual)} − 계좌 안 현금(달러) ${nwShort(b.inAccountUsdKrw)}</p>
+        <div class="flex justify-between text-[11px] font-semibold mt-1 ${color}"><span>${check.mismatch ? '차이 있음' : '일치 (허용 오차 안)'}</span><span>${check.diff >= 0 ? '+' : ''}${nwShort(check.diff)}</span></div>
+        ${check.uncounted.length ? `<p class="text-[9px] text-amber-400 mt-1">계좌 미연결이라 빠진 전략: ${check.uncounted.map(id => nwEsc(names(id))).join(', ')}</p>` : ''}`;
+    }
+
+    // ── 전략 표
+    const tblRows = rows.map((r, i) => {
+      const s = splits[i];
+      const usd = v => r.currency === 'USD' && v !== null && v !== undefined ? ` ($${Math.round(v).toLocaleString('en-US')})` : '';
+      const cashLine = r.ledgerCash === null || r.ledgerCash === undefined
+        ? '<span class="text-[#64748b]">예수금 없음</span>'
+        : s.status === 'ok' || s.status === 'own'
+          ? `예수금 ${nwShort(r.ledgerCashKrw)} = 계좌 안 ${nwShort(s.inAccountKrw)} + 외부 ${nwShort(s.outsideKrw)}`
+          : `예수금 ${nwShort(r.ledgerCashKrw)} · <span class="text-amber-400">${nwEsc(s.status)}</span>`;
+      return `<div class="bg-[#0f172a] rounded-lg p-2.5">
+        <div class="flex justify-between text-[11px] mb-1"><span class="font-medium">${nwEsc(r.name)}</span><span class="text-[#64748b]" title="시드${usd(r.seed)}">시드 ${nwShort(r.seedKrw)}</span></div>
+        <div class="grid grid-cols-2 gap-x-3 text-[10px]">
+          <div class="flex justify-between"><span class="text-[#64748b]">평가 기준</span><span title="${nwW(r.evalKrw)}${usd(r.evalValue)}">${nwShort(r.evalKrw)}</span></div>
+          <div class="flex justify-between"><span class="text-[#64748b]">원금 기준</span><span title="${nwW(r.principalKrw)}${usd(r.principal)}">${nwShort(r.principalKrw)}</span></div>
+        </div>
+        <p class="text-[10px] text-[#94a3b8] mt-1">${cashLine}</p>
+        ${r.note ? `<p class="text-[9px] text-[#64748b] mt-0.5">${nwEsc(r.note)}</p>` : ''}</div>`;
+    }).join('');
+
+    // ── 입력 칸
+    const inCls = 'w-full bg-[#1e293b] border border-[#334155] rounded px-2 py-1 text-[11px] text-white outline-none focus:border-blue-500';
+    const today = new Date().toISOString().slice(0, 10);
+    const reList = re.map(r => `
+      <div class="bg-[#0f172a] rounded-lg p-2 space-y-1">
+        <div class="flex gap-1">
+          <input class="${inCls}" value="${nwEsc(r.name)}" onchange="nwEdit('networth_realestate','${r.id}','name',this.value)">
+          <select class="${inCls} !w-24" onchange="nwEdit('networth_realestate','${r.id}','kind',this.value)">
+            <option value="home" ${r.kind === 'home' ? 'selected' : ''}>실거주</option><option value="invest" ${r.kind !== 'home' ? 'selected' : ''}>투자</option></select>
+          <button onclick="nwRemove('networth_realestate','${r.id}')" class="text-[10px] text-red-400 px-1 whitespace-nowrap flex-shrink-0">삭제</button>
+        </div>
+        <div class="flex gap-1 items-center">
+          <input type="number" class="${inCls}" value="${Number(r.value) || ''}" placeholder="시세(원)" onchange="nwEdit('networth_realestate','${r.id}','value',this.value)">
+          <input type="date" class="${inCls} !w-32" value="${nwEsc(r.date)}" onchange="nwEdit('networth_realestate','${r.id}','date',this.value)">
+        </div>
+        <p class="text-[9px]">${nwUpdated(r.updated)}</p></div>`).join('');
+    const reOpts = sel => `<option value="">연결 없음</option>` + re.map(r => `<option value="${r.id}" ${sel === r.id ? 'selected' : ''}>${nwEsc(r.name)}</option>`).join('');
+    const loanList = loans.map(l => `
+      <div class="bg-[#0f172a] rounded-lg p-2 space-y-1">
+        <div class="flex gap-1">
+          <input class="${inCls}" value="${nwEsc(l.name)}" onchange="nwEdit('networth_loans','${l.id}','name',this.value)">
+          <select class="${inCls} !w-28" onchange="nwEdit('networth_loans','${l.id}','linkId',this.value)">${reOpts(l.linkId)}</select>
+          <button onclick="nwRemove('networth_loans','${l.id}')" class="text-[10px] text-red-400 px-1 whitespace-nowrap flex-shrink-0">삭제</button>
+        </div>
+        <div class="flex gap-1 items-center">
+          <input type="number" class="${inCls}" value="${Number(l.balance) || ''}" placeholder="잔액(원)" onchange="nwEdit('networth_loans','${l.id}','balance',this.value)">
+          <input type="date" class="${inCls} !w-32" value="${nwEsc(l.date)}" onchange="nwEdit('networth_loans','${l.id}','date',this.value)">
+        </div>
+        <p class="text-[9px]">${nwUpdated(l.updated)}</p></div>`).join('');
+    const bondList = bonds.map(b => `
+      <div class="bg-[#0f172a] rounded-lg p-2 space-y-1">
+        <div class="flex gap-1">
+          <input class="${inCls}" value="${nwEsc(b.name)}" onchange="nwEdit('networth_bonds','${b.id}','name',this.value)">
+          <button onclick="nwRemove('networth_bonds','${b.id}')" class="text-[10px] text-red-400 px-1 whitespace-nowrap flex-shrink-0">삭제</button>
+        </div>
+        <div class="flex gap-1 items-center">
+          <input type="number" class="${inCls}" value="${Number(b.value) || ''}" placeholder="잔액(원)" onchange="nwEdit('networth_bonds','${b.id}','value',this.value)">
+          <input type="date" class="${inCls} !w-32" value="${nwEsc(b.date)}" onchange="nwEdit('networth_bonds','${b.id}','date',this.value)">
+        </div>
+        <p class="text-[9px]">${nwUpdated(b.updated)}</p></div>`).join('');
+    const acctOpts = sel => `<option value="">연결 없음</option>` + (snap?.accounts || []).map(a => {
+      const lbl = a.alias || a.name || a.key;
+      return `<option value="${nwEsc(a.key)}" ${sel === a.key ? 'selected' : ''}>${nwEsc(lbl)}</option>`;
+    }).join('');
+    const mapRows = rows.filter(r => !r.ownAccountCash && (r.ledgerCash !== null && r.ledgerCash !== undefined || ['vr', 'mumae', 'kstock'].includes(r.id))).map(r => `
+      <div class="flex items-center gap-2"><span class="text-[10px] text-[#94a3b8] w-28 flex-shrink-0">${nwEsc(r.name)}</span>
+        <select class="${inCls}" ${snap ? '' : 'disabled'} onchange="nwSetMap('${r.id}',this.value)">${acctOpts(acctMap[r.id])}</select></div>`).join('');
+    const allocInput = k => `<div><label class="text-[10px] text-[#64748b]">${NW_LABELS[k]}</label>
+      <input type="number" class="${inCls} mt-0.5" value="${NetworthEngine.num(allocIn[k]) ?? ''}" placeholder="원" onchange="nwSetAlloc('${k}',this.value)"></div>`;
+
+    const inputs = `
+      <div class="px-4 py-3 bg-[#0a1120] space-y-4">
+        <div>
+          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">부동산 (이름 · 구분 · 시세 · 기준일)</p>
+          <div class="space-y-1.5">${reList || '<p class="text-[10px] text-[#64748b]">부동산 없음</p>'}</div>
+          <button onclick="nwAdd('networth_realestate',{name:'새 부동산',kind:'home',value:0,date:'${today}'})" class="mt-1.5 text-[10px] bg-[#334155] text-white px-2 py-1 rounded active:opacity-70">+ 부동산 추가</button>
+        </div>
+        <div>
+          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">대출 (이름 · 연결된 부동산 · 잔액 · 기준일)</p>
+          <div class="space-y-1.5">${loanList || '<p class="text-[10px] text-[#64748b]">대출 없음</p>'}</div>
+          <button onclick="nwAdd('networth_loans',{name:'새 대출',linkId:'',balance:0,date:'${today}'})" class="mt-1.5 text-[10px] bg-[#334155] text-white px-2 py-1 rounded active:opacity-70">+ 대출 추가</button>
+          <p class="text-[9px] text-[#64748b] mt-1">연결된 부동산의 층(실거주·투자)에서 빼고, 연결 없는 대출은 현금에서 뺍니다.</p>
+        </div>
+        <div>
+          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">할당 금액 (원)</p>
+          <div class="grid grid-cols-3 gap-2">${allocInput('residence')}${allocInput('invest')}${allocInput('cash')}</div>
+          <p class="text-[9px] mt-1">${nwUpdated(allocIn.updated)}</p>
+        </div>
+        <div>
+          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">채권·예금 잔액 (스냅샷에 없는 것만)</p>
+          <div class="space-y-1.5">${bondList || '<p class="text-[10px] text-[#64748b]">직접 입력한 채권·예금 없음</p>'}</div>
+          <button onclick="nwAdd('networth_bonds',{name:'새 채권·예금',value:0,date:'${today}'})" class="mt-1.5 text-[10px] bg-[#334155] text-white px-2 py-1 rounded active:opacity-70">+ 채권·예금 추가</button>
+        </div>
+        <div>
+          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">전략 ↔ 계좌 연결 (계좌 안 현금 읽기용)</p>
+          <div class="space-y-1.5">${mapRows}</div>
+          ${snap ? '' : '<p class="text-[9px] text-[#64748b] mt-1">스냅샷을 올리면 계좌를 고를 수 있습니다.</p>'}
+          <p class="text-[9px] mt-1">${nwUpdated(nwGet('networth_acct_map', {}).updated)}</p>
+        </div>
+        <p class="text-[9px] text-[#64748b]">입력값은 이 기기와 Gist(invest_data.json)에만 저장됩니다.</p>
+      </div>`;
+
+    card.innerHTML = `
+      <div class="px-4 pt-4 pb-3">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-sm font-bold">총자산 지도</span>
+          <span class="text-[10px] text-[#94a3b8]">${snap ? nwEsc(snap.date) + ' 스냅샷' : '스냅샷 없음'} · 환율 ${fx > 0 ? fx.toLocaleString('ko-KR') : '없음'}</span>
+        </div>
+        <p class="text-[10px] text-[#64748b]">순자산</p>
+        ${top}
+        <div class="flex justify-between text-[11px] mt-2"><span class="text-[#94a3b8]">부동산 합계</span><span>${nwW(reTotal)}</span></div>
+        <div class="grid grid-cols-3 gap-2 mt-2">${tile('residence', actual.residence)}${tile('invest', actual.invest)}${tile('cash', actual.cash)}</div>
+        <p class="text-[10px] text-[#94a3b8] mt-2">비고: ${loanNote}</p>
+        ${reality}
+      </div>
+      <div class="px-4 py-3 border-t border-[#334155]">
+        <p class="text-xs font-bold mb-2">대기자금 점검</p>
+        ${checkHtml}
+      </div>
+      <div class="px-4 py-3 border-t border-[#334155]">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold">세 층 막대</span>
+          <span class="flex gap-2 text-[10px] text-[#94a3b8]">${['residence', 'invest', 'cash'].map(k => `<span class="flex items-center gap-1"><span class="inline-block w-2 h-2 rounded-sm" style="background:${NW_COLORS[k]}"></span>${NW_LABELS[k]}</span>`).join('')}</span>
+        </div>
+        ${nwBar('실제', actual, max)}
+        ${nwBar('할당', alloc, max)}
+        ${nwBar('배정', assigned, max, waiting !== null ? ` <span class="text-[10px] font-normal text-[#94a3b8]">· 대기자금 ${nwShort(waiting)}</span>` : '')}
+        ${assigned.ok && assigned.partial ? `<p class="text-[9px] text-amber-400 -mt-2 mb-2">배정에서 빠진 전략(자료 없음): ${assigned.missing.map(nwEsc).join(', ')}</p>` : ''}
+        <p class="text-[9px] text-[#64748b]">배정 = 전략 원금 기준(매수금 + 예수금) 합계 · 대기자금 = 할당(투자) − 배정</p>
+      </div>
+      <div class="px-4 py-3 border-t border-[#334155]">
+        <p class="text-xs font-bold mb-2">전략별 (평가 기준 = 평가액 + 예수금 · 원금 기준 = 매수금 + 예수금)</p>
+        <div class="space-y-1.5">${tblRows}</div>
+      </div>
+      <button onclick="nwInputsOpen=!nwInputsOpen;renderNetworth(true)" class="w-full px-4 py-2 text-xs text-[#64748b] border-t border-[#334155] flex items-center justify-between active:opacity-70">
+        <span>부동산 · 대출 · 할당 · 채권예금 · 계좌 연결 입력</span><span>${nwInputsOpen ? '▲' : '▼'}</span>
+      </button>
+      ${nwInputsOpen ? `<div class="border-t border-[#334155]">${inputs}</div>` : ''}`;
+  }
+
+  function nwList(key) { return nwGet(key, { items: [] }).items || []; }
+  function nwAdd(key, item) {
+    const items = nwList(key);
+    items.push({ id: nwId(), ...item, updated: Date.now() });
+    nwSet(key, { items });
+  }
+  function nwEdit(key, id, field, value) {
+    const items = nwList(key);
+    const it = items.find(x => x.id === id);
+    if (!it) return;
+    it[field] = ['value', 'balance'].includes(field) ? (parseFloat(value) || 0) : value;
+    it.updated = Date.now();
+    nwSet(key, { items });
+  }
+  function nwRemove(key, id) {
+    const items = nwList(key);
+    const it = items.find(x => x.id === id);
+    if (!it || !confirm(`'${it.name || '이름 없음'}' 항목을 지울까요?`)) return;
+    let next = items.filter(x => x.id !== id);
+    if (key === 'networth_realestate') {
+      // 지운 부동산에 연결된 대출은 '연결 없음'으로 (현금에서 빠짐)
+      const ln = nwList('networth_loans');
+      if (ln.some(l => l.linkId === id)) {
+        ln.forEach(l => { if (l.linkId === id) { l.linkId = ''; l.updated = Date.now(); } });
+        localStorage.setItem('networth_loans', JSON.stringify({ items: ln }));
+      }
+    }
+    nwSet(key, { items: next });
+  }
+  function nwSetAlloc(k, value) {
+    const a = nwGet('networth_alloc', {});
+    const v = String(value).trim();
+    a[k] = v === '' ? null : (parseFloat(v) || 0);
+    a.updated = Date.now();
+    nwSet('networth_alloc', a);
+  }
+  function nwSetMap(id, acctKey) {
+    const m = nwGet('networth_acct_map', { map: {} });
+    m.map = m.map || {};
+    if (acctKey) m.map[id] = acctKey; else delete m.map[id];
+    m.updated = Date.now();
+    nwSet('networth_acct_map', m);
   }
 
   async function fetchSoxlPrice() {
@@ -3156,6 +3553,7 @@
       if (!content) throw new Error('vr_data.json 없음');
       vrGistData = JSON.parse(content);
       renderVrCard(vrGistData);
+      renderNetworth();
       if (vrGistData && mumaeGistData) { document.getElementById('rebalance-hint').classList.add('hidden'); }
     } catch (err) {
       console.error('VR Gist 오류:', err.message);
@@ -3230,6 +3628,7 @@
       if (!content) throw new Error('mumae_data.json 없음');
       mumaeGistData = JSON.parse(content);
       renderMumaeCard(mumaeGistData);
+      renderNetworth();
       if (vrGistData && mumaeGistData) { document.getElementById('rebalance-hint').classList.add('hidden'); }
     } catch (err) {
       document.getElementById('ov-moomae-list').innerHTML =
@@ -3344,6 +3743,7 @@
       const setNum = (k) => { if (d[k] !== undefined) localStorage.setItem(k, String(d[k])); };
       const setStr = (k) => { if (d[k] !== undefined && d[k]) localStorage.setItem(k, d[k]); };
       ['tcc_tcore','tcc_tcycle','sc_history','thard_history','shard_history','pension_holdings','pension_seeds','kstock_history'].forEach(setArr);
+      NW_KEYS.forEach(setArr);  // 총자산 지도 입력값 (pushInvestData와 같은 키)
       if (d.invest_config !== undefined) localStorage.setItem('invest_config', JSON.stringify(d.invest_config));
       setNum('tcc_cash'); setNum('sc_cash'); setNum('pension_cash'); setNum('kstock_seed');
       setStr('sheets_url');
@@ -3353,6 +3753,7 @@
       renderKstockTab();
       renderOverviewConfig();
       updateAllocAndAchieve();
+      renderNetworth();
     } catch (e) {
       showToast(`⚠️ 화면 갱신 오류: ${e.message} · 새로고침 필요`, 'error', { tag: 'render-fail' });
     }
@@ -3430,6 +3831,8 @@
       invest_config:    JSON.parse(ls('invest_config')    || '{}'),
       sheets_url:       ls('sheets_url') || ''
     };
+    // 총자산 지도 입력값: 이 기기에 있는 키만 넣는다(fetchInvestData가 같은 키를 받아 덮어씀)
+    NW_KEYS.forEach(k => { const v = ls(k); if (v) { try { data[k] = JSON.parse(v); } catch (_) {} } });
     try {
       const res = await fetch(`https://api.github.com/gists/${id}`, {
         method: 'PATCH',
@@ -3899,7 +4302,6 @@ function doGet(e) {
   })();
   </script>
 
-  <script src="strategy-engine.js"></script>
   <script src="strategy-trends.js"></script>
 
   <!-- Toast -->
