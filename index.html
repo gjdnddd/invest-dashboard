@@ -3335,7 +3335,8 @@
         ${row('매수금 (워시 전 원가)', usd(x.buyCost))}
         ${row('필요시드 (시드−매수금)', usd(x.neededSeed))}
         ${x.excess > 0 ? row('초과 (매수금−시드)', usd(x.excess), 'text-orange-400') : ''}
-        ${row('워시 후 참고', usd(x.washRef), 'text-[#64748b]')}
+        ${row('워시 후 참고 (근사)', usd(x.washRef), 'text-[#64748b]')}
+        ${x.washNote ? `<p class="text-[9px] text-[#475569] mt-0.5">${x.washNote}</p>` : ''}
       </div>`;
     }).join('');
     el.innerHTML = `<p class="text-[10px] text-[#64748b] font-medium mb-2">시드 원장 · 최초원금 → 추가입금 → 현재시드 → 매수금</p><div class="space-y-2">${blocks}</div>`;

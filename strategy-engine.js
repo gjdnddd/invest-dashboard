@@ -17,11 +17,11 @@
   const FIXED = { moomae: 99000, tcore: 44171.72, tcycle: 54798, scycle: 53351.353 };
   // 승인된 고정 가상 시드(2026-12-17). 최초원금·추가입금은 자료 확인 전까지 null.
   const DEFAULT_SEED_LEDGER = {
-    tcore:{initial:null,added:null,seed:44171.72,washRef:null},
-    tcycle:{initial:null,added:null,seed:54798,washRef:null},
-    scycle:{initial:null,added:null,seed:53351.353,washRef:null,note:'이네 포함 고정 가상 시드'},
-    shard1:{initial:null,added:null,seed:9535.24,holdings:{'04':143},washRef:null},
-    shard2:{initial:null,added:null,seed:21653.70,holdings:{'03':655,'02':55},washRef:null,note:'55주는 리아 매도용 이동'}
+    tcore:{initial:null,added:null,seed:44171.72,washRef:44175,washNote:'02 TQQQ 526@52.77 + 03 TQQQ 550@29.85 (근사, 12/17 메리츠 평단×수량)'},
+    tcycle:{initial:null,added:null,seed:54798,washRef:54797,washNote:'근사, 12/17 메리츠 평단×수량'},
+    scycle:{initial:null,added:null,seed:53351.353,washRef:8307,washNote:'02 149주만 (이네 제외, 근사)',note:'이네 포함 고정 가상 시드'},
+    shard1:{initial:null,added:null,seed:9535.24,holdings:{'04':143},washRef:4515,washNote:'04 143주 @31.57 (근사)'},
+    shard2:{initial:null,added:null,seed:21653.70,holdings:{'03':655,'02':55},washRef:22414,washNote:'03 655주 @31.57 = 20,678 + 02 55주 1,736 (02 SOXL 평단 49.23 기준, 근사)',note:'55주는 리아 매도용 이동'}
   };
   const num = v => v !== null && v !== '' && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : null;
   const array = v => { if (Array.isArray(v)) return v; try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } };
@@ -98,7 +98,7 @@
       const seed = Number(e.seed), gap = round(seed - buyCost);
       out[id] = { initial: num(e.initial), added: num(e.added), seed, buyCost,
         neededSeed: gap < 0 ? 0 : gap, excess: gap < 0 ? round(-gap) : 0,
-        holdings: e.holdings || null, washRef: e.washRef ?? null };
+        holdings: e.holdings || null, washRef: e.washRef ?? null, washNote: e.washNote || null };
     }
     return out;
   }

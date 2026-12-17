@@ -127,3 +127,11 @@ test('S사이클 02·이네 분할 로트: 매수금 53,713.17, 초과 361.82',(
   const L=E.seedLedger({sc_history:[{type:'buy',shares:149,price:95.8109,account:'02'},{type:'buy',shares:378,price:104.3316,account:'이네'}]}).scycle;
   assert.ok(Math.abs(L.buyCost-53713.17)<0.01);assert.ok(Math.abs(L.excess-361.82)<0.01);assert.equal(L.neededSeed,0);
 });
+
+test('워시 후 참고는 시드·필요시드 계산에 쓰이지 않는다',()=>{
+  const L=E.seedLedger({tcc_tcore:[{type:'buy',shares:10,price:10}],seed_ledger:{tcore:{seed:100,washRef:5,washNote:'근사'}}}).tcore;
+  assert.equal(L.washRef,5);assert.equal(L.washNote,'근사');assert.equal(L.seed,100);assert.equal(L.buyCost,100);assert.equal(L.neededSeed,0);
+});
+test('기본 원장: 워시 후 참고 값 존재',()=>{
+  assert.equal(E.DEFAULT_SEED_LEDGER.shard2.washRef,22414);assert.equal(E.DEFAULT_SEED_LEDGER.shard1.washRef,4515);
+});
