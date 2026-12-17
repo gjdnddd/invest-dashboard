@@ -3315,6 +3315,19 @@
     try { const v = JSON.parse(localStorage.getItem('seed_ledger') || 'null'); if (v && typeof v === 'object') return v; } catch (_) {}
     return StrategyEngine.DEFAULT_SEED_LEDGER;
   }
+  // 최초원금·추가입금 입력 저장: seed_ledger[id].initial/.added만 바꾼다(시드·매수금 계산엔 영향 없음). 비우면 null('-')
+  function saveSeedLedgerInputs(id) {
+    const val = elId => { const v = document.getElementById(elId).value.trim(); if (v === '') return null; const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : NaN; };
+    const initial = val('sl-init-' + id), added = val('sl-add-' + id);
+    if (Number.isNaN(initial) || Number.isNaN(added)) { showToast('⚠️ 0 이상의 숫자만 입력할 수 있어요', 'error'); return; }
+    const led = structuredClone(seedLedgerData());
+    if (!led[id]) { showToast('⚠️ 원장에 없는 전략입니다', 'error'); return; }
+    led[id].initial = initial; led[id].added = added;
+    localStorage.setItem('seed_ledger', JSON.stringify(led));
+    renderSeedLedger();
+    pushInvestData();
+    showToast('시드 원장 저장 · 이 기기에 반영, Gist 연동 시 동기화', 'ok');
+  }
   function renderSeedLedger() {
     const el = document.getElementById('seed-ledger-card');
     if (!el || !window.StrategyEngine) return;
@@ -3329,8 +3342,9 @@
       const hold = x.holdings ? Object.entries(x.holdings).map(([a, n]) => `${a} ${n}주`).join(' · ') : '';
       return `<div class="bg-[#0f172a] rounded-lg p-3">
         <p class="text-xs font-bold mb-1.5">${names[id]}${hold ? ` <span class="text-[10px] font-normal text-[#64748b]">${hold}</span>` : ''}</p>
-        ${row('최초원금', usd(x.initial), 'text-[#64748b]')}
-        ${row('추가입금', usd(x.added), 'text-[#64748b]')}
+        <div class="flex justify-between items-center text-xs gap-2"><span class="text-[#94a3b8]">최초원금</span><input type="number" step="0.01" id="sl-init-${id}" value="${x.initial ?? ''}" placeholder="-" class="w-28 bg-[#1e293b] border border-[#334155] rounded px-2 py-0.5 text-right text-xs text-white outline-none focus:border-blue-500"></div>
+        <div class="flex justify-between items-center text-xs gap-2 mt-1"><span class="text-[#94a3b8]">추가입금</span><input type="number" step="0.01" id="sl-add-${id}" value="${x.added ?? ''}" placeholder="-" class="w-28 bg-[#1e293b] border border-[#334155] rounded px-2 py-0.5 text-right text-xs text-white outline-none focus:border-blue-500"></div>
+        <div class="flex justify-end mb-1.5 mt-1"><button onclick="saveSeedLedgerInputs('${id}')" class="text-[10px] bg-blue-600 text-white px-3 py-1 rounded-lg active:opacity-70">입력 저장</button></div>
         ${row('현재시드', usd(x.seed), 'font-medium')}
         ${row('매수금 (워시 전 원가)', usd(x.buyCost))}
         ${row('필요시드 (시드−매수금)', usd(x.neededSeed))}

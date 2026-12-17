@@ -135,3 +135,10 @@ test('워시 후 참고는 시드·필요시드 계산에 쓰이지 않는다',(
 test('기본 원장: 워시 후 참고 값 존재',()=>{
   assert.equal(E.DEFAULT_SEED_LEDGER.shard2.washRef,22414);assert.equal(E.DEFAULT_SEED_LEDGER.shard1.washRef,4515);
 });
+
+test('최초원금·추가입금 입력은 시드·매수금·필요시드에 영향이 없다',()=>{
+  const mk=(i,a)=>E.seedLedger({tcc_tcore:[{type:'buy',shares:10,price:10}],seed_ledger:{tcore:{seed:100,initial:i,added:a}}}).tcore;
+  const a=mk(null,null),b=mk(90,10);
+  assert.equal(a.initial,null);assert.equal(b.initial,90);assert.equal(b.added,10);
+  for(const k of ['seed','buyCost','neededSeed','excess'])assert.equal(a[k],b[k]);
+});
