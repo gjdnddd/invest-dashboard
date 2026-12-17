@@ -122,3 +122,8 @@ test('고정 가상 시드: 수익 = 평가금 - 시드, 자산 = 평가금',()=
   assert.equal(s2.seed,21653.7);
   assert.ok(Math.abs(s2.assets-710*30)<1e-4);
 });
+
+test('S사이클 02·이네 분할 로트: 매수금 53,713.17, 초과 361.82',()=>{
+  const L=E.seedLedger({sc_history:[{type:'buy',shares:149,price:95.8109,account:'02'},{type:'buy',shares:378,price:104.3316,account:'이네'}]}).scycle;
+  assert.ok(Math.abs(L.buyCost-53713.17)<0.01);assert.ok(Math.abs(L.excess-361.82)<0.01);assert.equal(L.neededSeed,0);
+});
