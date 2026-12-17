@@ -177,6 +177,9 @@
         </div>
       </div>
 
+      <!-- 시드 원장: 최초원금 → 추가입금 → 현재시드 → 매수금(워시 전 원가) -->
+      <div id="seed-ledger-card" class="bg-[#1e293b] rounded-xl border border-[#334155] px-4 py-3"></div>
+
       <!-- TCC 카드 -->
       <div class="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden">
         <div class="px-4 pt-4 pb-3">
@@ -2696,7 +2699,7 @@
   // - 계산은 networth-engine.js, 전략 숫자는 이 화면의 기존 값(calcPosition, 예수금, VR·무매 Gist, 퇴직연금, 국장)을 그대로 쓴다.
   // - 부동산·대출·할당·채권예금·계좌연결은 localStorage(networth_*)에 두고 Gist invest_data.json에 동기화한다. 저장소에는 넣지 않는다.
   // ══════════════════════════════════
-  const NW_KEYS   = ['networth_realestate', 'networth_loans', 'networth_alloc', 'networth_bonds', 'networth_acct_map'];
+  const NW_KEYS   = ['seed_ledger', 'networth_realestate', 'networth_loans', 'networth_alloc', 'networth_bonds', 'networth_acct_map'];
   const NW_COLORS = { residence: '#d97706', invest: '#3b82f6', cash: '#10b981' };  // 다크 표면 #1e293b 대비 검증
   const NW_LABELS = { residence: '실거주', invest: '투자', cash: '현금' };
   const NW_STALE_DAYS = 90;
@@ -2792,8 +2795,10 @@
       if (!h.length) continue;
       const pos = calcPosition(h);
       const buys = h.filter(r => r.type === 'buy').reduce((s, r) => s + r.shares * r.price, 0);
-      rows.push({ id, name, currency: 'USD', seed: buys, evalValue: evalOf(pos.currentShares, px, 0),
-        principal: pos.costBasis, ledgerCash: null, note: '시드 = 누적 매수금 · 예수금 없음' });
+      const inv = { seed_ledger: seedLedgerData(), shard_history: hist('shard_history'), thard_history: hist('thard_history') };
+      const hs = id === 'shard' ? StrategyEngine.hardSeed(inv, 'shard1') + StrategyEngine.hardSeed(inv, 'shard2') : buys;
+      rows.push({ id, name, currency: 'USD', seed: hs, evalValue: evalOf(pos.currentShares, px, 0),
+        principal: pos.costBasis, ledgerCash: null, note: id === 'shard' ? '시드 = 고정 가상 시드(원장) · 매수금은 워시 전 원가' : '시드 = 누적 매수금 · 예수금 없음' });
     }
 
     const pen = nwPension();
@@ -3301,7 +3306,39 @@
     document.getElementById('tcc-alloc-seed').textContent = alloc.tcc    > 0 ? fmt$(alloc.tcc)    : '--';
     document.getElementById('sc-alloc-seed').textContent  = alloc.scycle > 0 ? fmt$(alloc.scycle) : '--';
 
+    renderSeedLedger();
     renderOverviewHeader();
+  }
+
+  // 시드 원장 데이터: 이 기기 사본(없으면 엔진 기본값)
+  function seedLedgerData() {
+    try { const v = JSON.parse(localStorage.getItem('seed_ledger') || 'null'); if (v && typeof v === 'object') return v; } catch (_) {}
+    return StrategyEngine.DEFAULT_SEED_LEDGER;
+  }
+  function renderSeedLedger() {
+    const el = document.getElementById('seed-ledger-card');
+    if (!el || !window.StrategyEngine) return;
+    const hist = k => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch (_) { return []; } };
+    const L = StrategyEngine.seedLedger({ seed_ledger: seedLedgerData(), tcc_tcore: hist('tcc_tcore'), tcc_tcycle: hist('tcc_tcycle'),
+      sc_history: hist('sc_history'), shard_history: hist('shard_history') });
+    const names = { tcore: 'T코어', tcycle: 'T사이클', scycle: 'S사이클', shard1: 'S하드 1차', shard2: 'S하드 2차' };
+    const usd = v => v === null || v === undefined ? '-' : '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const row = (label, val, cls) => `<div class="flex justify-between text-xs"><span class="text-[#94a3b8]">${label}</span><span class="${cls || ''}">${val}</span></div>`;
+    const blocks = Object.keys(names).filter(id => L[id]).map(id => {
+      const x = L[id];
+      const hold = x.holdings ? Object.entries(x.holdings).map(([a, n]) => `${a} ${n}주`).join(' · ') : '';
+      return `<div class="bg-[#0f172a] rounded-lg p-3">
+        <p class="text-xs font-bold mb-1.5">${names[id]}${hold ? ` <span class="text-[10px] font-normal text-[#64748b]">${hold}</span>` : ''}</p>
+        ${row('최초원금', usd(x.initial), 'text-[#64748b]')}
+        ${row('추가입금', usd(x.added), 'text-[#64748b]')}
+        ${row('현재시드', usd(x.seed), 'font-medium')}
+        ${row('매수금 (워시 전 원가)', usd(x.buyCost))}
+        ${row('필요시드 (시드−매수금)', usd(x.neededSeed))}
+        ${x.excess > 0 ? row('초과 (매수금−시드)', usd(x.excess), 'text-orange-400') : ''}
+        ${row('워시 후 참고', usd(x.washRef), 'text-[#64748b]')}
+      </div>`;
+    }).join('');
+    el.innerHTML = `<p class="text-[10px] text-[#64748b] font-medium mb-2">시드 원장 · 최초원금 → 추가입금 → 현재시드 → 매수금</p><div class="space-y-2">${blocks}</div>`;
   }
 
   function renderOverviewHeader() {

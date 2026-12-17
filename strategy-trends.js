@@ -117,7 +117,7 @@
       const strategy = $('trend-seed-strategy').value, date = $('trend-seed-date').value, amount = Number($('trend-seed-amount').value);
       if (!date || !Number.isFinite(amount) || amount === 0 || !$('trend-seed-amount').value) throw new Error('날짜와 시드 증감액을 입력해 주세요');
       if (db.snapshots.some(p => p.strategy === strategy && p.date >= date)) throw new Error('이미 기록된 날짜 이전의 시드 변경입니다. 기존 이력 정정이 필요하므로 자동 변경하지 않습니다');
-      const base = E.FIXED[strategy] ?? (E.isHard(strategy) ? E.ledger(E.hardRows(sources?.invest,strategy),null).buys : strategy === 'pension' ? E.array(sources?.invest?.pension_seeds).reduce((s,e)=>s+Number(e.amount),0) : E.num(sources?.invest?.kstock_seed));
+      const base = E.FIXED[strategy] ?? (E.isHard(strategy) ? E.hardSeed(sources?.invest,strategy) : strategy === 'pension' ? E.array(sources?.invest?.pension_seeds).reduce((s,e)=>s+Number(e.amount),0) : E.num(sources?.invest?.kstock_seed));
       if (E.seedAt(strategy,date,base,[...db.seedChanges,{strategy,date,amount}]) < 0) throw new Error('시드가 음수가 됩니다');
       const next = structuredClone(db);
       next.seedChanges.push({id:crypto.randomUUID(),strategy,date,amount,note:$('trend-seed-note').value.trim(),recordedAt:new Date().toISOString()});

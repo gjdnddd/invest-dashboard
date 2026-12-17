@@ -14,7 +14,15 @@
     ['scycle', 'S사이클', 'USD'], ['shard1', 'S하드 1차', 'USD'], ['shard2', 'S하드 2차', 'USD'],
     ['thard', 'T하드', 'USD'], ['pension', '퇴직연금', 'KRW'], ['kstock', '국내주식', 'KRW']
   ].map(([id, name, currency]) => ({ id, name, currency }));
-  const FIXED = { moomae: 99000, tcore: 55000, tcycle: 55000, scycle: 53713 };
+  const FIXED = { moomae: 99000, tcore: 44171.72, tcycle: 54798, scycle: 53351.353 };
+  // 승인된 고정 가상 시드(2026-12-17). 최초원금·추가입금은 자료 확인 전까지 null.
+  const DEFAULT_SEED_LEDGER = {
+    tcore:{initial:null,added:null,seed:44171.72,washRef:null},
+    tcycle:{initial:null,added:null,seed:54798,washRef:null},
+    scycle:{initial:null,added:null,seed:53351.353,washRef:null,note:'이네 포함 고정 가상 시드'},
+    shard1:{initial:null,added:null,seed:9535.24,holdings:{'04':143},washRef:null},
+    shard2:{initial:null,added:null,seed:21653.70,holdings:{'03':655,'02':55},washRef:null,note:'55주는 리아 매도용 이동'}
+  };
   const num = v => v !== null && v !== '' && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : null;
   const array = v => { if (Array.isArray(v)) return v; try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } };
   const round = n => n === null ? null : Math.round(n * 1000000) / 1000000;
@@ -81,7 +89,7 @@
   // 시드는 invest.seed_ledger[id].seed(고정 가상 시드), 매수금은 로트에서 계산한다(워시 후 값은 washRef에 따로 둔다).
   const LEDGER_LOTS = { tcore:'tcc_tcore', tcycle:'tcc_tcycle', scycle:'sc_history', shard1:'shard_history', shard2:'shard_history', thard:'thard_history' };
   function seedLedger(invest) {
-    const out = {}, led = invest?.seed_ledger || {};
+    const out = {}, led = invest?.seed_ledger || DEFAULT_SEED_LEDGER;
     for (const id of Object.keys(LEDGER_LOTS)) {
       const e = led[id]; if (!e || num(e.seed) === null) continue;
       let rows = array(invest?.[LEDGER_LOTS[id]]).filter(r => r.type === 'buy');
@@ -93,6 +101,10 @@
         holdings: e.holdings || null, washRef: e.washRef ?? null };
     }
     return out;
+  }
+  function hardSeed(invest, id) {
+    const e = (invest?.seed_ledger || DEFAULT_SEED_LEDGER)[id];
+    return num(e?.seed) !== null ? Number(e.seed) : ledger(hardRows(invest, id), null).buys;
   }
   function isHard(id) { return ['shard1','shard2','thard'].includes(id); }
   function hardRows(invest,id) {
@@ -129,7 +141,10 @@
       if (!rows.length) continue;
       const l = ledger(rows, prices[ticker]);
       const hard = isHard(id);
-      add(id, seedAt(id, date, hard ? l.buys : FIXED[id], changes), l.profit,
+      const base = hard ? hardSeed(invest, id) : FIXED[id];
+      // 고정 가상 시드: 수익 = 평가금 − 시드 (시드가 매수금과 다르면 차이만큼 보정)
+      const profit = l.profit === null ? null : l.profit + l.buys - base;
+      add(id, seedAt(id, date, base, changes), profit,
         { quality: id === 'scycle' ? 'estimated' : 'observed', note: id === 'scycle' ? '현재 원장 기준 · 이전 사이클 이익 미확인' : '', priceDate: prices.dates?.[ticker] || date, price:num(prices[ticker]), feesKnown: false });
     }
     if (vr) {
@@ -210,5 +225,5 @@
         quality: left.quality === 'estimated' || right.quality === 'estimated' ? 'estimated' : 'observed'};
     });
   }
-  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, FIXED, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
+  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, FIXED, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, hardSeed, DEFAULT_SEED_LEDGER, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
 });

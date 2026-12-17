@@ -34,7 +34,7 @@ test('hard seed is cumulative purchases, never reduced by sales',()=>{
   assert.equal(p.seed,200);assert.equal(p.profit,30);assert.equal(p.rate,15);
 });
 test('S hard stages keep independent purchase seeds, returns, and buy events',()=>{
-  const invest={shard_history:[{id:1,date:'2026-11-15',type:'buy',stage:1,shares:143,price:66.68},{id:2,date:'2026-11-20',type:'buy',stage:2,shares:285,price:30.88},{id:3,date:'2026-11-24',type:'buy',stage:2,shares:314,price:32.6}]};
+  const invest={seed_ledger:{},shard_history:[{id:1,date:'2026-11-15',type:'buy',stage:1,shares:143,price:66.68},{id:2,date:'2026-11-20',type:'buy',stage:2,shares:285,price:30.88},{id:3,date:'2026-11-24',type:'buy',stage:2,shares:314,price:32.6}]};
   const rows=E.build({date:'2026-11-25',invest,prices:{SOXL:32.02}});
   assert.deepEqual(rows.map(p=>p.strategy),['shard1','shard2']);
   assert.equal(rows[0].seed,9535.24);assert.equal(rows[1].seed,19037.2);
@@ -52,7 +52,7 @@ test('S hard stage cannot be guessed for unlabelled trades',()=>{
 });
 test('seed changes affect denominator, not trade profit or past snapshots',()=>{
   const args={date:'2026-11-27',invest:{tcc_tcore:[{date:'2026-11-01',type:'buy',shares:10,price:10}]},prices:{TQQQ:12}};
-  const a=E.build(args)[0],b=E.build({...args,changes:[{strategy:'tcore',date:'2026-11-27',amount:55000}]})[0];
+  const a=E.build(args)[0],b=E.build({...args,changes:[{strategy:'tcore',date:'2026-11-27',amount:44171.72}]})[0];
   assert.equal(a.profit,b.profit);assert.equal(b.rate,Math.round(a.rate/2*1e6)/1e6);
 });
 test('duplicate writes rejected; deliberate correction preserves previous value',()=>{
@@ -113,4 +113,12 @@ test('시드 원장: 시드 고정값, 매수금은 로트 원가, 필요시드/
   require('node:assert').strictEqual(L.shard1.excess,0);
   require('node:assert').ok(Math.abs(L.shard2.buyCost-24092.14)<0.01&&Math.abs(L.shard2.excess-2438.44)<0.01&&L.shard2.neededSeed===0);
   require('node:assert').ok(L.tcore.neededSeed>0&&L.tcore.neededSeed<0.1);
+});
+
+test('고정 가상 시드: 수익 = 평가금 - 시드, 자산 = 평가금',()=>{
+  const invest={shard_history:[{id:1,date:'2026-11-15',type:'buy',stage:1,shares:143,price:66.68},{id:2,date:'2026-11-19',type:'buy',stage:2,shares:111,price:45.54},{id:3,date:'2026-11-20',type:'buy',stage:2,shares:285,price:30.88},{id:4,date:'2026-11-24',type:'buy',stage:2,shares:314,price:32.6}]};
+  const r=E.build({date:'2026-11-27',invest,prices:{SOXL:30}});
+  const s2=r.find(p=>p.strategy==='shard2');
+  assert.equal(s2.seed,21653.7);
+  assert.ok(Math.abs(s2.assets-710*30)<1e-4);
 });
