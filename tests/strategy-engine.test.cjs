@@ -98,3 +98,19 @@ test('total assets use each date’s rate and preserve gaps',()=>{
   assert.deepEqual(totals.map(p=>p.total),[180000,null,500000]);
   assert.deepEqual(totals.map(p=>p.usd),[100,200,300]);
 });
+
+test('시드 원장: 시드 고정값, 매수금은 로트 원가, 필요시드/초과 분리', () => {
+  const E=require('../strategy-engine.js');
+  const invest={
+    tcc_tcore:[{type:'buy',shares:550,price:29.8496},{type:'buy',shares:526,price:52.765}],
+    sc_history:[{type:'buy',shares:527,price:101.9225}],
+    shard_history:[{type:'buy',shares:143,price:66.68,stage:1},{type:'buy',shares:111,price:45.54,stage:2,account:'03'},{type:'buy',shares:285,price:30.88,stage:2},{type:'buy',shares:314,price:32.6,stage:2}],
+    seed_ledger:{tcore:{seed:44171.72},scycle:{seed:53351.353},shard1:{seed:9535.24},shard2:{seed:21653.70,holdings:{'03':655,'02':55}}}
+  };
+  const L=E.seedLedger(invest);
+  require('node:assert').strictEqual(L.tcore.seed,44171.72);
+  require('node:assert').ok(Math.abs(L.tcore.buyCost-44171.67)<0.01);
+  require('node:assert').strictEqual(L.shard1.excess,0);
+  require('node:assert').ok(Math.abs(L.shard2.buyCost-24092.14)<0.01&&Math.abs(L.shard2.excess-2438.44)<0.01&&L.shard2.neededSeed===0);
+  require('node:assert').ok(L.tcore.neededSeed>0&&L.tcore.neededSeed<0.1);
+});

@@ -77,6 +77,23 @@
       return {id:`${id}-${r.id}`,strategy:id==='shard'?'shard'+Number(r.stage):id,date:r.date,amount:r.shares*r.price,note:'매수금만큼 시드 증가'};
     }));
   }
+  // 시드 원장: 최초원금 → 추가입금 → 현재시드 → 매수금(워시 전 원가) 4줄 + 필요시드/초과.
+  // 시드는 invest.seed_ledger[id].seed(고정 가상 시드), 매수금은 로트에서 계산한다(워시 후 값은 washRef에 따로 둔다).
+  const LEDGER_LOTS = { tcore:'tcc_tcore', tcycle:'tcc_tcycle', scycle:'sc_history', shard1:'shard_history', shard2:'shard_history', thard:'thard_history' };
+  function seedLedger(invest) {
+    const out = {}, led = invest?.seed_ledger || {};
+    for (const id of Object.keys(LEDGER_LOTS)) {
+      const e = led[id]; if (!e || num(e.seed) === null) continue;
+      let rows = array(invest?.[LEDGER_LOTS[id]]).filter(r => r.type === 'buy');
+      if (id.startsWith('shard')) rows = rows.filter(r => Number(r.stage) === Number(id.at(-1)));
+      const buyCost = round(rows.reduce((s, r) => s + r.shares * r.price, 0));
+      const seed = Number(e.seed), gap = round(seed - buyCost);
+      out[id] = { initial: num(e.initial), added: num(e.added), seed, buyCost,
+        neededSeed: gap < 0 ? 0 : gap, excess: gap < 0 ? round(-gap) : 0,
+        holdings: e.holdings || null, washRef: e.washRef ?? null };
+    }
+    return out;
+  }
   function isHard(id) { return ['shard1','shard2','thard'].includes(id); }
   function hardRows(invest,id) {
     if(id==='shard1'||id==='shard2')return array(invest?.shard_history).filter(r=>Number(r.stage)===Number(id.at(-1)));
@@ -193,5 +210,5 @@
         quality: left.quality === 'estimated' || right.quality === 'estimated' ? 'estimated' : 'observed'};
     });
   }
-  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, FIXED, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
+  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, FIXED, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
 });
