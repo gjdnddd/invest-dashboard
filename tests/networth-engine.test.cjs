@@ -91,6 +91,32 @@ test('실거주 할당 금액을 자산 현재 가용액으로 제한하고 미�
   assert.deepEqual(alloc.missing,['계좌']);
 });
 
+test('금융자산 추가 금액은 선택한 원금·퇴직연금 비용과 중복 없이 실거주 할당에 합산한다',()=>{
+  const assets=[{id:'home',value:300,defaultSelected:true},{id:'bank',value:1000,financial:true},
+    {id:'pension',value:300,financial:true,allowCosts:true},{id:'bond',value:200,financial:true}];
+  const selections={bank:{selected:true,amount:200},pension:{selected:true,amount:100,cost:20}};
+  const r=N.residenceAllocation(assets,selections,[{value:100}],500);
+  assert.equal(r.financialRemaining,1200);
+  assert.equal(r.financialUsed,500);
+  assert.equal(r.actual,1080);
+  assert.equal(r.total,1180);
+  const capped=N.residenceAllocation(assets,selections,[],2000);
+  assert.equal(capped.financialUsed,1200);
+  assert.equal(capped.financialRequested,2000);
+  assert.equal(capped.actual,1780);
+});
+
+test('금융자산 자료 없음과 빈 추가 금액을 처리하며 가용액이 바뀌면 다시 제한한다',()=>{
+  const empty=N.residenceAllocation([{id:'pension',value:null,financial:true}],{},[],100);
+  assert.equal(empty.financialRemaining,null);
+  assert.equal(empty.financialUsed,0);
+  const assets=[{id:'bank',value:500,financial:true},{id:'debt',value:-100,financial:true}];
+  const selected={bank:{selected:true,amount:150}};
+  const r=N.residenceAllocation(assets,selected,[],null);
+  assert.equal(r.financialRemaining,250);assert.equal(r.financialUsed,0);
+  assert.equal(N.residenceAllocation(assets,selected,[],300).financialUsed,250);
+});
+
 test('부동산 0건·대출 0건이면 금융자산만',()=>{
   const r=N.actualLayer({snapshot:snap(),realEstate:[],loans:[]});
   assert.equal(r.realEstateTotal,0); assert.equal(r.loanTotal,0); assert.equal(r.netWorth,1000);

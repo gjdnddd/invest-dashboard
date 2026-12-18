@@ -113,7 +113,7 @@
   }
 
   // 실거주에 가져갈 자산을 항목별로 선택한다. 빈 금액은 현재 가용액 전체이며, 가상 대출은 별도 합산한다.
-  function residenceAllocation(assets, selections = {}, virtualLoans = []) {
+  function residenceAllocation(assets, selections = {}, virtualLoans = [], financialExtra = null) {
     const rows = assets.map(asset => {
       const choice = selections[asset.id] || {};
       const selected = choice.selected ?? !!asset.defaultSelected;
@@ -121,12 +121,19 @@
       const explicit = num(choice.amount);
       const gross = available === null ? null : explicit === null ? available : Math.min(Math.max(explicit, 0), Math.max(available, 0));
       const cost = asset.allowCosts ? Math.max(0, num(choice.cost) || 0) : 0;
-      return { ...asset, selected, available, amount: explicit, cost, usable: selected && gross !== null ? gross - cost : 0 };
+      return { ...asset, selected, available, amount: explicit, gross, cost, usable: selected && gross !== null ? gross - cost : 0 };
     });
-    const actual = sum(rows.map(r => r.usable));
+    // 금융자산 직접 입력은 이미 선택한 금융자산의 사용 금액을 차감한 잔여액 안에서 반영한다.
+    const financialRows = rows.filter(r => r.financial);
+    const knownFinancial = financialRows.filter(r => r.available !== null);
+    const selectedFinancial = sum(knownFinancial.filter(r => r.selected).map(r => Math.max(0, r.gross || 0)));
+    const financialRemaining = knownFinancial.length ? Math.max(0, sum(knownFinancial.map(r => r.available)) - selectedFinancial) : null;
+    const financialRequested = num(financialExtra);
+    const financialUsed = Math.min(Math.max(0, financialRequested || 0), financialRemaining || 0);
+    const actual = sum(rows.map(r => r.usable)) + financialUsed;
     const virtual = sum(virtualLoans.map(r => Math.max(0, num(r.value) || 0)));
     const missing = rows.filter(r => r.selected && r.available === null).map(r => r.label);
-    return { rows, actual, virtual, total: actual + virtual, missing };
+    return { rows, actual, virtual, total: actual + virtual, missing, financialRemaining, financialRequested, financialUsed };
   }
 
   // 할당 층 (마스터 입력 금액)
