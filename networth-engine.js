@@ -66,10 +66,20 @@
     return { total: unknown.length || needFx ? null : known, knownTotal: needFx ? null : known, unknown, noFx: needFx };
   }
 
+  // 부동산 순자산과 매도 후 손에 쥐는 금액. 기존 대출 목록에서 연결된 잔액을 읽는다.
+  function propertyAmounts(property, loans = []) {
+    const value = num(property.value) || 0;
+    const tenantDeposit = num(property.tenantDeposit) || 0;
+    const linkedLoans = sum(loans.filter(l => property.id && l.linkId === property.id).map(l => num(l.balance) || 0));
+    const saleCost = num(property.saleCost) || 0;
+    const equity = value - tenantDeposit - linkedLoans;
+    return { value, tenantDeposit, linkedLoans, saleCost, equity, proceeds: equity - saleCost };
+  }
+
   // 실제 층: 실거주 / 투자 / 현금 (원)
   // - 금융: 스냅샷 계좌 분류 + 퇴직연금 평가액(투자)
-  // - 부동산: 구분대로. 대출은 연결된 부동산의 층에서 빼고, 연결 없으면 현금에서 뺀다.
-  function actualLayer({ snapshot, pensionValue = 0, realEstate = [], loans = [] }) {
+  // - 부동산: 매가에서 임차인 보증금과 연결 대출을 뺀다. 연결 없는 대출은 현금에서 뺀다.
+  function actualLayer({ snapshot, pensionValue = 0, realEstate = [], loans = [], manualBonds = [], homeDeposit = 0 }) {
     if (!snapshot) return { ok: false, reason: '스냅샷 없음' };
     if (pensionValue === null) return { ok: false, reason: '퇴직연금 평가액 없음(가격 필요)' };
     const bm = bondsByAccount(snapshot);
@@ -77,28 +87,46 @@
     const accountsSum = sum(accts.map(a => a.total));
     const financialSnap = isNum(num(snapshot.totalAsset)) ? num(snapshot.totalAsset) : accountsSum;
     let invest = sum(accts.map(a => a.invest)) + (pensionValue || 0);
-    let cash = sum(accts.map(a => a.cash));
+    const manualFinancial = sum(manualBonds.map(b => num(b.value) || 0));
+    let cash = sum(accts.map(a => a.cash)) + manualFinancial;
     // 스냅샷 총자산과 계좌 합계가 다르면 차이를 현금에 두지 않고 따로 알린다(분류 막대는 계좌 합계 기준)
     const snapDiff = financialSnap - accountsSum;
-    let residence = 0;
-    const re = realEstate.map(r => ({ ...r, value: num(r.value) || 0 }));
-    for (const r of re) { if (r.kind === 'home') residence += r.value; else invest += r.value; }
-    const ids = new Map(re.map(r => [r.id, r]));
+    const residenceDeposit = num(homeDeposit) || 0;
+    let residence = residenceDeposit;
+    const re = realEstate.map(r => ({ ...r, ...propertyAmounts(r, loans) }));
+    for (const r of re) { if (r.kind === 'home') residence += r.equity; else invest += r.equity; }
+    const ids = new Set(re.map(r => r.id));
     for (const l of loans) {
-      const bal = num(l.balance) || 0;
-      const linked = l.linkId ? ids.get(l.linkId) : null;
-      if (linked && linked.kind === 'home') residence -= bal;
-      else if (linked) invest -= bal;
-      else cash -= bal;
+      if (!l.linkId || !ids.has(l.linkId)) cash -= num(l.balance) || 0;
     }
     const realEstateTotal = sum(re.map(r => r.value));
+    const tenantDepositTotal = sum(re.map(r => r.tenantDeposit));
     const loanTotal = sum(loans.map(l => num(l.balance) || 0));
-    const financial = financialSnap + (pensionValue || 0);
+    const financial = financialSnap + (pensionValue || 0) + manualFinancial;
     return {
       ok: true, residence, invest, cash, total: residence + invest + cash,
-      financial, realEstateTotal, loanTotal, netWorth: financial + realEstateTotal - loanTotal,
+      financial, realEstateTotal, residenceDeposit, tenantDepositTotal, loanTotal,
+      grossAssets: financial + realEstateTotal + residenceDeposit,
+      netWorth: financial + realEstateTotal + residenceDeposit - tenantDepositTotal - loanTotal,
       snapDiff, accounts: accts
     };
+  }
+
+  // 실거주에 가져갈 자산을 항목별로 선택한다. 빈 금액은 현재 가용액 전체이며, 가상 대출은 별도 합산한다.
+  function residenceAllocation(assets, selections = {}, virtualLoans = []) {
+    const rows = assets.map(asset => {
+      const choice = selections[asset.id] || {};
+      const selected = choice.selected ?? !!asset.defaultSelected;
+      const available = num(asset.value);
+      const explicit = num(choice.amount);
+      const gross = available === null ? null : explicit === null ? available : Math.min(Math.max(explicit, 0), Math.max(available, 0));
+      const cost = asset.allowCosts ? Math.max(0, num(choice.cost) || 0) : 0;
+      return { ...asset, selected, available, amount: explicit, cost, usable: selected && gross !== null ? gross - cost : 0 };
+    });
+    const actual = sum(rows.map(r => r.usable));
+    const virtual = sum(virtualLoans.map(r => Math.max(0, num(r.value) || 0)));
+    const missing = rows.filter(r => r.selected && r.available === null).map(r => r.label);
+    return { rows, actual, virtual, total: actual + virtual, missing };
   }
 
   // 할당 층 (마스터 입력 금액)
@@ -194,5 +222,5 @@
     return alloc.invest - assigned.invest;
   }
 
-  return { TONGAN, USBOND, num, bondsByAccount, classifyAccount, snapshotReserves, snapshotPrincipal, actualLayer, allocLayer, strategyRowsKrw, assignedLayer, splitStrategyCash, reserveCheck, waitingFunds };
+  return { TONGAN, USBOND, num, bondsByAccount, classifyAccount, snapshotReserves, snapshotPrincipal, propertyAmounts, actualLayer, residenceAllocation, allocLayer, strategyRowsKrw, assignedLayer, splitStrategyCash, reserveCheck, waitingFunds };
 });

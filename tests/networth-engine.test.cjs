@@ -35,6 +35,62 @@ test('순자산 = 금융 + 퇴직연금 + 부동산 − 대출, 실제 막대 �
   assert.equal(r.total,r.netWorth);
 });
 
+test('투자 부동산의 전세보증금과 여러 연결 대출을 순자산에서 한 번씩 차감한다',()=>{
+  const property = {id:'i',kind:'invest',value:4000,tenantDeposit:1200,saleCost:50};
+  const loans = [{id:'a',linkId:'i',balance:600},{id:'b',linkId:'i',balance:200},{id:'c',linkId:'',balance:100}];
+  const amounts = N.propertyAmounts(property, loans);
+  assert.deepEqual(amounts,{value:4000,tenantDeposit:1200,linkedLoans:800,saleCost:50,equity:2000,proceeds:1950});
+  const result = N.actualLayer({snapshot:snap(),realEstate:[property],loans});
+  assert.equal(result.realEstateTotal,4000);
+  assert.equal(result.tenantDepositTotal,1200);
+  assert.equal(result.loanTotal,900);
+  assert.equal(result.invest,650+2000);
+  assert.equal(result.cash,350-100);
+  assert.equal(result.netWorth,2900);
+  assert.equal(result.total,result.netWorth);
+});
+
+test('기존 부동산 입력과 빈 매도 비용은 그대로 계산하며 음수 순자산도 표시한다',()=>{
+  assert.equal(N.propertyAmounts({id:'old',value:500},[]).proceeds,500);
+  const property = {id:'i',kind:'invest',value:100,tenantDeposit:150,saleCost:''};
+  const loans = [{id:'a',linkId:'i',balance:70},{id:'b',linkId:'other',balance:80}];
+  assert.equal(N.propertyAmounts(property,loans).equity,-120);
+  assert.equal(N.propertyAmounts(property,loans).proceeds,-120);
+  const restored = JSON.parse(JSON.stringify({networth_realestate:{items:[property]},networth_loans:{items:loans}}));
+  const result = N.actualLayer({snapshot:snap(),realEstate:restored.networth_realestate.items,loans:restored.networth_loans.items});
+  assert.equal(result.netWorth,800);
+  assert.equal(result.total,result.netWorth);
+});
+
+test('실제 순자산과 금융자산: 직접 입력한 채권과 돌려받을 보증금을 포함한다',()=>{
+  const result = N.actualLayer({snapshot:snap(),pensionValue:100,manualBonds:[{value:50}],homeDeposit:200,
+    realEstate:[{id:'i',kind:'invest',value:800,tenantDeposit:300}],loans:[{linkId:'i',balance:100}]});
+  assert.equal(result.financial,1150);
+  assert.equal(result.grossAssets,2150);
+  assert.equal(result.netWorth,1750);
+  assert.equal(result.total,1750);
+  assert.equal(result.residence,200);
+});
+
+test('실거주 할당: 실거주 전체와 선택한 금융자산 일부, 퇴직연금 비용, 가상 대출을 더한다',()=>{
+  const assets = [{id:'home',value:500,defaultSelected:true},{id:'bank',value:1000},{id:'pension',value:200,allowCosts:true},{id:'other',value:999}];
+  const choices = {bank:{selected:true,amount:300},pension:{selected:true,amount:100,cost:20}};
+  const alloc = N.residenceAllocation(assets,choices,[{value:400}]);
+  assert.equal(alloc.actual,880);
+  assert.equal(alloc.virtual,400);
+  assert.equal(alloc.total,1280);
+  assert.equal(alloc.rows.find(r=>r.id==='other').selected,false);
+  const restored=JSON.parse(JSON.stringify(choices));
+  assert.equal(N.residenceAllocation(assets,restored,[{value:400}]).total,1280);
+});
+
+test('실거주 할당 금액을 자산 현재 가용액으로 제한하고 미확인 값은 표시한다',()=>{
+  const assets=[{id:'home',label:'집',value:50,defaultSelected:true},{id:'account',label:'계좌',value:null},{id:'debt',value:-20,defaultSelected:true}];
+  const alloc=N.residenceAllocation(assets,{home:{amount:100},account:{selected:true}},[]);
+  assert.equal(alloc.actual,30);
+  assert.deepEqual(alloc.missing,['계좌']);
+});
+
 test('부동산 0건·대출 0건이면 금융자산만',()=>{
   const r=N.actualLayer({snapshot:snap(),realEstate:[],loans:[]});
   assert.equal(r.realEstateTotal,0); assert.equal(r.loanTotal,0); assert.equal(r.netWorth,1000);

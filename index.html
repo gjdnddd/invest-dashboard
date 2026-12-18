@@ -178,7 +178,10 @@
       </div>
 
       <!-- 시드 원장: 최초원금 → 추가입금 → 현재시드 → 매수금(워시 전 원가) -->
-      <div id="seed-ledger-card" class="bg-[#1e293b] rounded-xl border border-[#334155] px-4 py-3"></div>
+      <details class="bg-[#1e293b] rounded-xl border border-[#334155] px-4 py-3">
+        <summary class="text-sm font-bold cursor-pointer">시드 원장</summary>
+        <div id="seed-ledger-card" class="mt-3"></div>
+      </details>
 
       <!-- TCC 카드 -->
       <div class="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden">
@@ -481,16 +484,32 @@
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0">
             <p class="text-sm font-bold">자산현황</p>
-            <p class="text-[10px] text-[#64748b] mt-0.5" id="assets-file-status">meritz_history JSON 업로드 필요</p>
+            <p class="text-[10px] text-[#64748b] mt-0.5" id="assets-file-status">수동 계좌 JSON 업로드 필요</p>
           </div>
-          <div class="flex items-center gap-2 flex-shrink-0">
-            <button id="assets-clear-btn" onclick="clearAssetsSnapshot()" class="hidden text-xs bg-[#0f172a] text-[#94a3b8] px-3 py-2 rounded-lg border border-[#334155] active:opacity-70">지우기</button>
+          <div class="flex items-center gap-1 flex-shrink-0">
+            <button id="assets-refresh-btn" onclick="refreshMeritzAssets()" class="bg-blue-600 text-white text-xs px-2 py-2 rounded-lg font-medium active:opacity-70">새로고침</button>
+            <button id="assets-clear-btn" onclick="clearAssetsSnapshot()" class="hidden text-xs bg-[#0f172a] text-[#94a3b8] px-2 py-2 rounded-lg border border-[#334155] active:opacity-70">업로드 삭제</button>
             <label class="bg-blue-600 hover:bg-blue-700 text-white text-xs px-3 py-2 rounded-lg font-medium active:opacity-70 cursor-pointer">
               업로드
               <input type="file" accept="application/json,.json" id="assets-file-input" class="hidden" onchange="handleAssetsFileUpload(event)">
             </label>
           </div>
         </div>
+        <p id="assets-api-time" class="text-[10px] text-[#94a3b8] mt-1"></p>
+        <p id="assets-api-status" class="text-[10px] text-[#94a3b8] mt-1" role="status"></p>
+        <div id="assets-ria-picker" class="mt-2 hidden">
+          <label class="block text-[10px] text-[#94a3b8]" for="assets-ria-select">수동 유지할 RIA 계좌 (최초 1회 선택)</label>
+          <select id="assets-ria-select" onchange="selectRiaAccount(this.value)" class="w-full mt-1 bg-[#0f172a] border border-[#334155] rounded-lg px-2 py-1.5 text-xs text-white"></select>
+        </div>
+        <details class="mt-2 border-t border-[#334155] pt-2">
+          <summary class="cursor-pointer text-xs text-[#94a3b8]">메리츠 조회 설정</summary>
+          <label class="block text-[10px] text-[#94a3b8] mt-2" for="meritz-gist-id">전용 Secret Gist 식별자</label>
+          <input id="meritz-gist-id" type="password" autocomplete="off" class="w-full mt-1 bg-[#0f172a] border border-[#334155] rounded-lg px-2 py-1.5 text-xs text-white">
+          <label class="block text-[10px] text-[#94a3b8] mt-2" for="meritz-actions-token">수집기 저장소 Actions 실행 토큰</label>
+          <input id="meritz-actions-token" type="password" autocomplete="off" class="w-full mt-1 bg-[#0f172a] border border-[#334155] rounded-lg px-2 py-1.5 text-xs text-white">
+          <button onclick="saveMeritzApiConfig()" class="mt-2 text-xs bg-[#334155] rounded-lg text-white px-3 py-2">설정 저장 및 조회</button>
+          <p class="text-[9px] text-[#64748b] mt-1">조회 정보는 이 기기에 저장됩니다.</p>
+        </details>
       </div>
 
       <!-- 총자산 지도 (스냅샷이 없어도 보임 · 내용은 renderNetworth가 그림) -->
@@ -1179,6 +1198,7 @@
   <!-- 계산 모듈: 아래 본문 스크립트가 시작할 때 바로 쓰므로 먼저 불러온다 -->
   <script src="strategy-engine.js"></script>
   <script src="networth-engine.js"></script>
+  <script src="assets-api.js"></script>
   <script>
   // ══════════════════════════════════
   // 탭 전환
@@ -2478,26 +2498,181 @@
   const ASSETS_TONGAN_NAME   = 'TIGER 단기통안채';
   const ASSETS_USBOND_NAME   = 'TIGER 미국초단기(3개월이하)국채';
 
-  // 업로드한 최신 스냅샷 1건만 이 기기 localStorage('assets_snapshot')에 보관한다.
-  // Gist/GitHub로는 동기화하지 않는다 (pushInvestData 대상 키가 아님).
+  // 업로드 원본과 메리츠 별칭 요약본은 기기에 독립 저장하고, 합친 값만 기존 계산에 전달한다.
+  const MERITZ_COLLECTOR = 'gjdnddd/meritz-dashboard-collector';
+  const MERITZ_WORKFLOW = 'meritz-balance.yml';
+  const MERITZ_CACHE_MS = 10 * 60 * 1000;
+  const MERITZ_POLL_LIMIT_MS = 12 * 60 * 1000;
   let assetsSnapshot = null;
-  let assetsSavedAt  = 0;
+  let assetsUpload = null;
+  let meritzApiSnapshot = null;
+  let meritzRefresh = null;
+
+  function setAssetsApiStatus(message, isError = false) {
+    const el = document.getElementById('assets-api-status');
+    if (!el) return;
+    el.textContent = message;
+    el.classList.toggle('text-red-400', isError);
+  }
+
+  function rebuildAssetsSnapshot() {
+    assetsSnapshot = AssetsApi.combineSources(assetsUpload, meritzApiSnapshot, localStorage.getItem('assets_ria_key'));
+  }
+
+  function renderRiaPicker() {
+    const wrapper = document.getElementById('assets-ria-picker');
+    const select = document.getElementById('assets-ria-select');
+    const candidates = AssetsApi.riaCandidates(assetsUpload);
+    wrapper.classList.toggle('hidden', !candidates.length);
+    const selected = AssetsApi.findRia(assetsUpload, localStorage.getItem('assets_ria_key'));
+    select.innerHTML = '<option value="">RIA 계좌 선택</option>' + candidates.map((row, index) => {
+      const suffix = String(row.key).split('(')[0].replace(/\D/g, '').slice(-2);
+      const label = row.alias || row.name || '메리츠 계좌';
+      return `<option value="${index}" ${selected?.key === row.key ? 'selected' : ''}>${nwEsc(label)}${suffix ? ' · 끝자리 ' + suffix : ''}</option>`;
+    }).join('');
+  }
+
+  function selectRiaAccount(value) {
+    const row = value === '' ? null : AssetsApi.riaCandidates(assetsUpload)[Number(value)];
+    if (row) localStorage.setItem('assets_ria_key', row.key);
+    else localStorage.removeItem('assets_ria_key');
+    rebuildAssetsSnapshot();
+    renderAssetsTab();
+  }
+
+  function loadMeritzApiConfig() {
+    const gistId = localStorage.getItem('meritz_gist_id') || '';
+    document.getElementById('meritz-gist-id').value = gistId;
+    document.getElementById('meritz-actions-token').value = localStorage.getItem('meritz_actions_token') || '';
+    setAssetsApiStatus(gistId ? '메리츠 조회 설정됨' : '전용 Gist 설정 필요');
+  }
+
+  async function saveMeritzApiConfig() {
+    const gistId = document.getElementById('meritz-gist-id').value.trim();
+    const actionsToken = document.getElementById('meritz-actions-token').value.trim();
+    if (gistId && !/^[a-f0-9]{20,64}$/i.test(gistId)) { setAssetsApiStatus('전용 Gist 식별자를 확인하세요.', true); return; }
+    if (meritzRefresh) { setAssetsApiStatus('현재 조회가 끝난 뒤 설정을 저장하세요.'); return; }
+    if (gistId !== (localStorage.getItem('meritz_gist_id') || '')) {
+      meritzApiSnapshot = null;
+      localStorage.removeItem('meritz_api_snapshot');
+      rebuildAssetsSnapshot();
+      renderAssetsTab();
+    }
+    localStorage.setItem('meritz_gist_id', gistId);
+    localStorage.setItem('meritz_actions_token', actionsToken);
+    if (gistId) refreshMeritzAssets(true); else setAssetsApiStatus('전용 Gist 설정 필요');
+  }
+
+  function saveAssetsSnapshot(snapshot) {
+    assetsUpload = snapshot;
+    try { localStorage.setItem('assets_snapshot', JSON.stringify({ saved: Date.now(), snapshot })); }
+    catch (_) { showToast('수동 자료를 기기에 보관하지 못했습니다.', 'error', { tag: 'assets-save-fail' }); }
+    rebuildAssetsSnapshot();
+    renderAssetsTab();
+  }
+
+  function saveMeritzSummary(snapshot) {
+    if (meritzApiSnapshot && Date.parse(snapshot.updated) < Date.parse(meritzApiSnapshot.updated)) return false;
+    meritzApiSnapshot = snapshot;
+    try { localStorage.setItem('meritz_api_snapshot', JSON.stringify({ gistId: localStorage.getItem('meritz_gist_id'), snapshot })); }
+    catch (_) { showToast('메리츠 조회 자료를 기기에 보관하지 못했습니다.', 'error', { tag: 'assets-api-save-fail' }); }
+    rebuildAssetsSnapshot();
+    renderAssetsTab();
+    return true;
+  }
+
+  async function fetchMeritzSummary(gistId, gistToken) {
+    const controller = new AbortController();
+    const limit = setTimeout(() => controller.abort(), 20000);
+    try {
+      const headers = { Accept: 'application/vnd.github+json' };
+      if (gistToken) headers.Authorization = `Bearer ${gistToken}`;
+      const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}?t=${Date.now()}`, { headers, cache:'no-store', credentials:'omit', redirect:'error', signal:controller.signal });
+      if (!res.ok) throw new Error('Gist 조회 실패');
+      const gist = await res.json();
+      const file = gist.files?.['meritz_balance.json'];
+      if (gist.public !== false || !file || file.truncated || Object.keys(gist.files).length !== 1) throw new Error('전용 Secret Gist 확인 필요');
+      const data = JSON.parse(file.content);
+      if (data.status === 'pending') return null;
+      return AssetsApi.validateApiSnapshot(data);
+    } finally { clearTimeout(limit); }
+  }
+
+  async function dispatchMeritzRefresh(actionsToken) {
+    const controller = new AbortController();
+    const limit = setTimeout(() => controller.abort(), 20000);
+    try {
+      const res = await fetch(`https://api.github.com/repos/${MERITZ_COLLECTOR}/actions/workflows/${MERITZ_WORKFLOW}/dispatches`, {
+        method:'POST', headers:{ Accept:'application/vnd.github+json', Authorization:`Bearer ${actionsToken}`, 'Content-Type':'application/json' },
+        body:JSON.stringify({ ref:'main' }), credentials:'omit', redirect:'error', signal:controller.signal
+      });
+      if (!res.ok) throw new Error('수집 실행 권한 확인 필요');
+    } finally { clearTimeout(limit); }
+  }
+
+  async function refreshMeritzAssets(automatic = false) {
+    if (meritzRefresh) return meritzRefresh;
+    const gistId = localStorage.getItem('meritz_gist_id');
+    if (!gistId) { setAssetsApiStatus('전용 Gist 설정 필요'); return; }
+    const gistToken = getGistConfig().token;
+    if (!gistToken) { setAssetsApiStatus('기존 Gist 인증 설정 필요', true); return; }
+    const actionsToken = localStorage.getItem('meritz_actions_token');
+    const button = document.getElementById('assets-refresh-btn');
+    button.disabled = true;
+    setAssetsApiStatus('메리츠 최근 조회 자료 확인 중…');
+    meritzRefresh = (async () => {
+      try {
+        const latest = await fetchMeritzSummary(gistId, gistToken);
+        if (latest) saveMeritzSummary(latest);
+        const baseline = meritzApiSnapshot?.updated || null;
+        if (automatic && baseline && Date.now() - Date.parse(baseline) < MERITZ_CACHE_MS) {
+          setAssetsApiStatus('최근 메리츠 조회 자료 반영 완료');
+          return;
+        }
+        if (!actionsToken) { setAssetsApiStatus('실시간 조회용 Actions 실행 토큰 설정 필요', true); return; }
+        setAssetsApiStatus('메리츠 실시간 조회 요청 중…');
+        await dispatchMeritzRefresh(actionsToken);
+        setAssetsApiStatus('메리츠 조회 진행 중 · 이전 자료를 표시합니다');
+        const deadline = Date.now() + MERITZ_POLL_LIMIT_MS;
+        while (Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 10000));
+          try {
+            const current = await fetchMeritzSummary(gistId, gistToken);
+            if (current && (!baseline || Date.parse(current.updated) > Date.parse(baseline))) {
+              saveMeritzSummary(current);
+              setAssetsApiStatus('메리츠 실시간 조회 완료');
+              return;
+            }
+          } catch (_) { /* 일시적인 읽기 실패는 다음 확인에서 재시도 */ }
+        }
+        setAssetsApiStatus('메리츠 조회 완료 확인 지연 · 이전 자료 유지', true);
+      } catch (_) {
+        setAssetsApiStatus('메리츠 조회 실패 · Gist 및 실행 권한 확인 필요 · 이전 자료 유지', true);
+      } finally {
+        button.disabled = false;
+        meritzRefresh = null;
+      }
+    })();
+    return meritzRefresh;
+  }
 
   function loadAssetsSnapshot() {
     try {
       const s = JSON.parse(localStorage.getItem('assets_snapshot') || 'null');
-      if (s && s.snapshot && s.snapshot.date) {
-        assetsSnapshot = s.snapshot;
-        assetsSavedAt  = s.saved || 0;
-      }
+      if (s?.snapshot?.date) assetsUpload = s.snapshot;
     } catch (_) {}
+    try {
+      const cached = JSON.parse(localStorage.getItem('meritz_api_snapshot') || 'null');
+      if (cached?.gistId === localStorage.getItem('meritz_gist_id') && cached?.snapshot) meritzApiSnapshot = AssetsApi.validateApiSnapshot(cached.snapshot);
+    } catch (_) {}
+    rebuildAssetsSnapshot();
   }
 
   function clearAssetsSnapshot() {
-    if (!confirm('이 기기에 보관된 자산현황 데이터를 지울까요?')) return;
+    if (!confirm('이 기기에 보관된 수동 계좌 업로드 자료를 지울까요?')) return;
     try { localStorage.removeItem('assets_snapshot'); } catch (_) {}
-    assetsSnapshot = null;
-    assetsSavedAt  = 0;
+    assetsUpload = null;
+    rebuildAssetsSnapshot();
     renderAssetsTab();
   }
 
@@ -2509,14 +2684,7 @@
       try {
         const arr = JSON.parse(reader.result);
         if (!Array.isArray(arr) || !arr.length) throw new Error('empty');
-        assetsSnapshot = [...arr].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
-        assetsSavedAt  = Date.now();
-        try {
-          localStorage.setItem('assets_snapshot', JSON.stringify({ saved: assetsSavedAt, snapshot: assetsSnapshot }));
-        } catch (_) {
-          showToast('⚠️ 기기에 보관하지 못했습니다 · 이번 접속에서만 유지됩니다', 'error', { tag: 'assets-save-fail' });
-        }
-        renderAssetsTab();
+        saveAssetsSnapshot([...arr].sort((a, b) => a.date.localeCompare(b.date)).at(-1));
       } catch (e) {
         alert('JSON 파일을 읽을 수 없습니다.');
       }
@@ -2541,21 +2709,24 @@
     const contentEl = document.getElementById('assets-content');
     if (!statusEl || !contentEl) return;
     const clearBtn = document.getElementById('assets-clear-btn');
-    if (clearBtn) clearBtn.classList.toggle('hidden', !assetsSnapshot);
+    if (clearBtn) clearBtn.classList.toggle('hidden', !assetsUpload);
+    renderRiaPicker();
+    const statusParts = [assetsUpload?.date ? `수동 자료 ${assetsUpload.date} 기준` : '수동 계좌 JSON 업로드 필요'];
+    if (assetsUpload && !assetsSnapshot?.riaIncluded) statusParts.push('RIA 지정 필요');
+    statusEl.textContent = statusParts.join(' · ');
+    const apiTime = document.getElementById('assets-api-time');
+    apiTime.textContent = meritzApiSnapshot?.updated ? `메리츠 API ${new Date(meritzApiSnapshot.updated).toLocaleString('ko-KR', { timeZone:'Asia/Seoul' })} 기준` : '메리츠 API 자료 없음';
     renderNetworth();
     if (!assetsSnapshot) {
-      statusEl.textContent = 'meritz_history JSON 업로드 필요';
       contentEl.classList.add('hidden');
       return;
     }
     contentEl.classList.remove('hidden');
-    statusEl.textContent = assetsSnapshot.date + ' 기준 · 이 기기에 보관됨'
-      + (assetsSavedAt ? ' (' + fmtPriceTime(assetsSavedAt) + ' 업로드)' : '');
 
     const fmtW = v => '₩' + Math.round(v).toLocaleString('ko-KR');
     const s = assetsSnapshot;
 
-    document.getElementById('assets-date').textContent          = s.date;
+    document.getElementById('assets-date').textContent = `API ${meritzApiSnapshot?.date || '없음'} · 수동 ${s.uploadDate || '없음'}`;
     document.getElementById('assets-total').textContent         = fmtW(s.totalAsset || 0);
     document.getElementById('assets-invest-total').textContent  = fmtW(s.investTotal || 0);
     document.getElementById('assets-noninvest-total').textContent = fmtW(s.nonInvestTotal || 0);
@@ -2573,7 +2744,7 @@
       return `
         <div class="bg-[#0f172a] rounded-lg p-3">
           <div class="flex items-center justify-between mb-1.5">
-            <span class="text-xs font-medium">${label}</span>
+            <span class="text-xs font-medium">${nwEsc(label)}</span>
             ${excluded ? '<span class="text-[9px] text-[#64748b] bg-[#1e293b] border border-[#334155] px-1.5 py-0.5 rounded">계산 제외</span>' : ''}
           </div>
           <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
@@ -2584,6 +2755,7 @@
             <div class="flex justify-between"><span class="text-[#64748b]">달러예수금</span><span>${fmtW(a.fxDepKrw || 0)}</span></div>
             <div class="flex justify-between"><span class="text-[#64748b]">합계</span><span class="font-medium">${fmtW(a.total || 0)}</span></div>
           </div>
+          ${a.source === 'meritz-readonly' && Math.abs(Number(a.componentGap) || 0) >= 1 ? `<p class="text-[9px] text-amber-400 mt-1">총평가액과 세부 항목 합계 차이 ${nwShort(a.componentGap)}</p>` : ''}
         </div>`;
     }).join('') : '<p class="text-[10px] text-[#64748b] text-center py-3">계좌 데이터 없음</p>';
 
@@ -2699,11 +2871,12 @@
   // - 계산은 networth-engine.js, 전략 숫자는 이 화면의 기존 값(calcPosition, 예수금, VR·무매 Gist, 퇴직연금, 국장)을 그대로 쓴다.
   // - 부동산·대출·할당·채권예금·계좌연결은 localStorage(networth_*)에 두고 Gist invest_data.json에 동기화한다. 저장소에는 넣지 않는다.
   // ══════════════════════════════════
-  const NW_KEYS   = ['seed_ledger', 'networth_realestate', 'networth_loans', 'networth_alloc', 'networth_bonds', 'networth_acct_map'];
+  const NW_KEYS   = ['seed_ledger', 'networth_realestate', 'networth_loans', 'networth_alloc', 'networth_bonds', 'networth_acct_map', 'networth_home_deposit', 'networth_residence_alloc', 'networth_virtual'];
   const NW_COLORS = { residence: '#d97706', invest: '#3b82f6', cash: '#10b981' };  // 다크 표면 #1e293b 대비 검증
   const NW_LABELS = { residence: '실거주', invest: '투자', cash: '현금' };
   const NW_STALE_DAYS = 90;
   let nwInputsOpen = false;
+  let nwResidenceOpen = false;
   let nwPending = false;
 
   function nwGet(k, def) {
@@ -2815,23 +2988,17 @@
     return rows;
   }
 
-  function nwBar(label, layer, max, extra = '') {
-    if (!layer || !layer.ok) {
-      return `<div class="mb-3">
-        <div class="flex justify-between text-[11px] mb-1"><span class="text-[#94a3b8]">${label}</span><span class="text-[#64748b]">자료 없음${layer?.reason ? ' · ' + nwEsc(layer.reason) : ''}</span></div>
-        <div class="h-5 rounded bg-[#0f172a] border border-dashed border-[#334155]"></div></div>`;
-    }
-    const segs = ['residence', 'invest', 'cash'].map(k => {
-      const v = layer[k];
-      const w = max > 0 ? Math.max(0, v) / max * 100 : 0;
-      if (w <= 0) return '';
-      return `<div class="h-full first:rounded-l last:rounded-r" style="width:${w}%;background:${NW_COLORS[k]}" title="${label} · ${NW_LABELS[k]} ${nwW(v)}"></div>`;
-    }).join('');
-    const detail = ['residence', 'invest', 'cash'].map(k => `${NW_LABELS[k]} ${nwShort(layer[k])}`).join(' · ');
+  function nwBar(label, value, max, color, virtual = 0) {
+    const known = value !== null && value !== undefined;
+    const total = known ? value + virtual : null;
+    const width = v => max > 0 ? Math.abs(v) / max * 100 : 0;
     return `<div class="mb-3">
-      <div class="flex justify-between text-[11px] mb-1"><span class="text-[#94a3b8]">${label}</span><span class="font-semibold" title="${nwW(layer.total)}">${nwShort(layer.total)}${extra}</span></div>
-      <div class="h-5 flex gap-[2px] rounded overflow-hidden bg-[#0f172a]">${segs}</div>
-      <p class="text-[10px] text-[#64748b] mt-1">${detail}</p></div>`;
+      <div class="flex justify-between text-[11px] mb-1"><span class="text-[#94a3b8]">${label}</span><span class="font-semibold" title="${known ? nwW(total) : ''}">${known ? nwShort(total) : '자료 없음'}</span></div>
+      <div class="h-5 flex rounded overflow-hidden bg-[#0f172a] ${known ? '' : 'border border-dashed border-[#334155]'}">
+        ${known ? `<div class="h-full" style="width:${width(value)}%;background:${value < 0 ? '#ef4444' : color}" title="${nwW(value)}"></div>` : ''}
+        ${virtual > 0 ? `<div class="h-full border-2 border-dashed border-amber-400" style="width:${width(virtual)}%" title="가상 대출 ${nwW(virtual)}"></div>` : ''}
+      </div>
+      ${virtual > 0 ? `<p class="text-[10px] text-[#94a3b8] mt-1">실제 ${nwShort(value)} + 가상 대출 ${nwShort(virtual)} (갚을 돈)</p>` : ''}</div>`;
   }
 
   function renderNetworth(force) {
@@ -2846,28 +3013,38 @@
     const fx = getUsdKrwRate();
     const re = nwGet('networth_realestate', { items: [] }).items || [];
     const loans = nwGet('networth_loans', { items: [] }).items || [];
-    const allocIn = nwGet('networth_alloc', {});
+    const residenceSelections = nwGet('networth_residence_alloc', { map: {} }).map || {};
+    const virtualLoans = nwList('networth_virtual');
+    const homeDeposit = nwGet('networth_home_deposit', {});
     const bonds = nwGet('networth_bonds', { items: [] }).items || [];
     const acctMap = nwGet('networth_acct_map', { map: {} }).map || {};
 
     const pen = nwPension();
-    const actual = E.actualLayer({ snapshot: snap, pensionValue: pen.evalValue, realEstate: re, loans });
-    const alloc = E.allocLayer(allocIn);
+    const actual = E.actualLayer({ snapshot: snap, pensionValue: pen.evalValue, realEstate: re, loans, manualBonds: bonds, homeDeposit: homeDeposit.value });
     const rows = E.strategyRowsKrw(nwStrategyRows(), fx);
-    const assigned = E.assignedLayer(rows, fx);
-    const waiting = E.waitingFunds(alloc, assigned);
     const splits = E.splitStrategyCash(rows, snap, acctMap, fx);
     const check = E.reserveCheck({ splits, snapshot: snap, manualBonds: bonds });
     const principal = E.snapshotPrincipal(snap, fx);
 
-    const max = Math.max(...[actual, alloc, assigned].filter(l => l && l.ok).map(l => l.total), 0);
-    const reTotal = re.reduce((s, r) => s + (Number(r.value) || 0), 0);
+    const properties = re.map(r => ({ ...r, ...E.propertyAmounts(r, loans) }));
+    const residenceAssets = [
+      { id:'home-deposit', label:'지금 사는 집 보증금', value:E.num(homeDeposit.value) || 0, defaultSelected:true },
+      ...properties.map(r => ({ id:`property:${r.id}`, label:r.name || '부동산', value:r.proceeds, defaultSelected:r.kind === 'home' })),
+      ...(snap?.accounts || []).map(a => ({ id:`account:${a.key}`, label:a.alias || a.name || a.key, value:E.num(a.total) })),
+      ...bonds.map(b => ({ id:`bond:${b.id}`, label:b.name || '채권·예금', value:E.num(b.value) })),
+      { id:'pension', label:'퇴직연금', value:pen.evalValue, allowCosts:true }
+    ];
+    const residenceAlloc = E.residenceAllocation(residenceAssets, residenceSelections, virtualLoans);
+    const max = Math.max(actual.ok ? Math.abs(actual.netWorth) : 0, actual.ok ? Math.abs(actual.financial) : 0, Math.abs(residenceAlloc.actual) + residenceAlloc.virtual, 1);
+    const reTotal = properties.reduce((s, r) => s + r.value, 0);
+    const depositTotal = properties.reduce((s, r) => s + r.tenantDeposit, 0);
+    const reEquity = properties.reduce((s, r) => s + r.equity, 0);
     const loanTotal = loans.reduce((s, l) => s + (Number(l.balance) || 0), 0);
 
     // ── 맨 위 숫자
     const top = actual.ok
       ? `<p class="text-[22px] font-bold leading-tight" title="${nwW(actual.netWorth)}">${nwW(actual.netWorth)}</p>
-         <p class="text-[10px] text-[#64748b] mt-0.5">순자산 = 금융자산 ${nwShort(actual.financial)} + 부동산 ${nwShort(actual.realEstateTotal)} − 대출 ${nwShort(actual.loanTotal)}</p>`
+         <p class="text-[10px] text-[#64748b] mt-0.5">순자산 = 금융자산 ${nwShort(actual.financial)} + 부동산 ${nwShort(actual.realEstateTotal)} + 내 보증금 ${nwShort(actual.residenceDeposit)} − 전세보증금 ${nwShort(actual.tenantDepositTotal)} − 대출 ${nwShort(actual.loanTotal)}</p>`
       : `<p class="text-[22px] font-bold leading-tight text-[#64748b]">자료 없음</p>
          <p class="text-[10px] text-[#64748b] mt-0.5">${nwEsc(actual.reason)}${!snap ? ' · 아래 자산현황에서 meritz_history JSON 업로드' : ''}</p>`;
     const tile = (k, v) => `<div class="bg-[#0f172a] rounded-lg p-2.5">
@@ -2924,7 +3101,20 @@
     // ── 입력 칸
     const inCls = 'w-full bg-[#1e293b] border border-[#334155] rounded px-2 py-1 text-[11px] text-white outline-none focus:border-blue-500';
     const today = new Date().toISOString().slice(0, 10);
-    const reList = re.map(r => `
+    const reOpts = sel => `<option value="">연결 없음</option>` + re.map(r => `<option value="${r.id}" ${sel === r.id ? 'selected' : ''}>${nwEsc(r.name)}</option>`).join('');
+    const loanRow = l => `
+      <div class="bg-[#0f172a] rounded-lg p-2 space-y-1 border border-[#334155]">
+        <div class="flex gap-1">
+          <input class="${inCls}" value="${nwEsc(l.name)}" aria-label="대출 이름" onchange="nwEdit('networth_loans','${l.id}','name',this.value)">
+          <select class="${inCls} !w-28" aria-label="연결된 부동산" onchange="nwEdit('networth_loans','${l.id}','linkId',this.value)">${reOpts(l.linkId)}</select>
+          <button onclick="nwRemove('networth_loans','${l.id}')" class="text-[10px] text-red-400 px-1 whitespace-nowrap flex-shrink-0">삭제</button>
+        </div>
+        <div class="flex gap-1 items-center">
+          <input type="number" min="0" class="${inCls}" value="${Number(l.balance) || ''}" aria-label="대출 잔액(원)" placeholder="잔액(원)" onchange="nwEdit('networth_loans','${l.id}','balance',this.value)">
+          <input type="date" class="${inCls} !w-32" value="${nwEsc(l.date)}" onchange="nwEdit('networth_loans','${l.id}','date',this.value)">
+        </div>
+        <p class="text-[9px]">${nwUpdated(l.updated)}</p></div>`;
+    const reList = properties.map(r => `
       <div class="bg-[#0f172a] rounded-lg p-2 space-y-1">
         <div class="flex gap-1">
           <input class="${inCls}" value="${nwEsc(r.name)}" onchange="nwEdit('networth_realestate','${r.id}','name',this.value)">
@@ -2933,23 +3123,29 @@
           <button onclick="nwRemove('networth_realestate','${r.id}')" class="text-[10px] text-red-400 px-1 whitespace-nowrap flex-shrink-0">삭제</button>
         </div>
         <div class="flex gap-1 items-center">
-          <input type="number" class="${inCls}" value="${Number(r.value) || ''}" placeholder="시세(원)" onchange="nwEdit('networth_realestate','${r.id}','value',this.value)">
+          <input type="number" class="${inCls}" value="${Number(r.value) || ''}" aria-label="부동산 매가(원)" placeholder="매가(원)" onchange="nwEdit('networth_realestate','${r.id}','value',this.value)">
           <input type="date" class="${inCls} !w-32" value="${nwEsc(r.date)}" onchange="nwEdit('networth_realestate','${r.id}','date',this.value)">
         </div>
+        <div class="grid grid-cols-2 gap-2 pt-1">
+          <label class="text-[10px] text-[#94a3b8]">돌려줄 전세보증금(원)
+            <input type="number" min="0" class="${inCls} mt-0.5" value="${r.tenantDeposit || ''}" placeholder="0" onchange="nwEdit('networth_realestate','${r.id}','tenantDeposit',this.value)">
+          </label>
+          <label class="text-[10px] text-[#94a3b8]">예상 매도 비용(원)
+            <input type="number" min="0" class="${inCls} mt-0.5" value="${r.saleCost || ''}" placeholder="선택" onchange="nwEdit('networth_realestate','${r.id}','saleCost',this.value)">
+          </label>
+        </div>
+        <div class="pt-2 space-y-1.5">
+          <div class="flex justify-between items-center text-[10px] text-[#94a3b8]"><span>연결 대출</span><span>${nwW(r.linkedLoans)}</span></div>
+          ${loans.filter(l => l.linkId === r.id).map(loanRow).join('')}
+          <button onclick="nwAdd('networth_loans',{name:'새 대출',linkId:'${r.id}',balance:0,date:'${today}'})" class="text-[10px] bg-[#334155] text-white px-2 py-1 rounded active:opacity-70">+ 연결 대출 추가</button>
+        </div>
+        <div class="border-t border-[#334155] pt-2 mt-2 text-[11px] space-y-1">
+          <div class="flex justify-between"><span class="text-[#94a3b8]">부동산 순자산</span><span class="font-semibold">${nwW(r.equity)}</span></div>
+          <div class="flex justify-between"><span class="text-[#94a3b8]">매도 후 손에 쥐는 금액</span><span class="font-semibold">${nwW(r.proceeds)}</span></div>
+          <p class="text-[9px] text-[#64748b]">매가 ${nwShort(r.value)} − 전세 ${nwShort(r.tenantDeposit)} − 대출 ${nwShort(r.linkedLoans)} − 매도 비용 ${nwShort(r.saleCost)}</p>
+        </div>
         <p class="text-[9px]">${nwUpdated(r.updated)}</p></div>`).join('');
-    const reOpts = sel => `<option value="">연결 없음</option>` + re.map(r => `<option value="${r.id}" ${sel === r.id ? 'selected' : ''}>${nwEsc(r.name)}</option>`).join('');
-    const loanList = loans.map(l => `
-      <div class="bg-[#0f172a] rounded-lg p-2 space-y-1">
-        <div class="flex gap-1">
-          <input class="${inCls}" value="${nwEsc(l.name)}" onchange="nwEdit('networth_loans','${l.id}','name',this.value)">
-          <select class="${inCls} !w-28" onchange="nwEdit('networth_loans','${l.id}','linkId',this.value)">${reOpts(l.linkId)}</select>
-          <button onclick="nwRemove('networth_loans','${l.id}')" class="text-[10px] text-red-400 px-1 whitespace-nowrap flex-shrink-0">삭제</button>
-        </div>
-        <div class="flex gap-1 items-center">
-          <input type="number" class="${inCls}" value="${Number(l.balance) || ''}" placeholder="잔액(원)" onchange="nwEdit('networth_loans','${l.id}','balance',this.value)">
-          <input type="date" class="${inCls} !w-32" value="${nwEsc(l.date)}" onchange="nwEdit('networth_loans','${l.id}','date',this.value)">
-        </div>
-        <p class="text-[9px]">${nwUpdated(l.updated)}</p></div>`).join('');
+    const loanList = loans.filter(l => !re.some(r => r.id === l.linkId)).map(loanRow).join('');
     const bondList = bonds.map(b => `
       <div class="bg-[#0f172a] rounded-lg p-2 space-y-1">
         <div class="flex gap-1">
@@ -2968,26 +3164,35 @@
     const mapRows = rows.filter(r => !r.ownAccountCash && (r.ledgerCash !== null && r.ledgerCash !== undefined || ['vr', 'mumae', 'kstock'].includes(r.id))).map(r => `
       <div class="flex items-center gap-2"><span class="text-[10px] text-[#94a3b8] w-28 flex-shrink-0">${nwEsc(r.name)}</span>
         <select class="${inCls}" ${snap ? '' : 'disabled'} onchange="nwSetMap('${r.id}',this.value)">${acctOpts(acctMap[r.id])}</select></div>`).join('');
-    const allocInput = k => `<div><label class="text-[10px] text-[#64748b]">${NW_LABELS[k]}</label>
-      <input type="number" class="${inCls} mt-0.5" value="${NetworthEngine.num(allocIn[k]) ?? ''}" placeholder="원" onchange="nwSetAlloc('${k}',this.value)"></div>`;
+    const residenceRows = residenceAlloc.rows.map(r => `
+      <div class="bg-[#0f172a] rounded-lg p-2 space-y-1">
+        <label class="flex items-center gap-2 text-[11px]"><input type="checkbox" data-nw-id="${nwEsc(r.id)}" ${r.selected ? 'checked' : ''} onchange="nwSetResidence(this.dataset.nwId,'selected',this.checked)">
+          <span class="flex-1">${nwEsc(r.label)}</span><span>${nwW(r.available)}</span></label>
+        ${r.selected ? `<label class="text-[10px] text-[#94a3b8]">실거주에 쓸 금액(원)</label>
+          <input type="number" min="0" class="${inCls}" data-nw-id="${nwEsc(r.id)}" value="${r.amount ?? ''}" placeholder="전체" onchange="nwSetResidence(this.dataset.nwId,'amount',this.value)">
+          ${r.allowCosts ? `<label class="text-[10px] text-[#94a3b8]">예상 세금·비용(원)</label><input type="number" min="0" class="${inCls}" data-nw-id="${nwEsc(r.id)}" value="${r.cost || ''}" placeholder="선택" onchange="nwSetResidence(this.dataset.nwId,'cost',this.value)">` : ''}
+          <p class="text-[10px] text-[#94a3b8]">가용 ${r.available === null ? '자료 없음' : nwW(r.usable)}</p>` : ''}
+      </div>`).join('');
+    const virtualList = virtualLoans.map(l => `
+      <div class="rounded-lg p-2 border border-dashed border-amber-400 space-y-1">
+        <div class="flex gap-1"><input class="${inCls}" value="${nwEsc(l.name)}" aria-label="가상 대출 이름" onchange="nwEdit('networth_virtual','${l.id}','name',this.value)">
+          <button onclick="nwRemove('networth_virtual','${l.id}')" class="text-[10px] text-red-400 px-1">삭제</button></div>
+        <input type="number" min="0" class="${inCls}" value="${E.num(l.value) ?? ''}" placeholder="빌릴 금액(원)" onchange="nwEdit('networth_virtual','${l.id}','value',this.value)">
+        <p class="text-[10px] text-amber-400">갚을 돈 · 순자산 제외</p>
+      </div>`).join('');
 
     const inputs = `
       <div class="px-4 py-3 bg-[#0a1120] space-y-4">
         <div>
-          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">부동산 (이름 · 구분 · 시세 · 기준일)</p>
+          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">부동산 (매가 · 전세보증금 · 연결 대출)</p>
           <div class="space-y-1.5">${reList || '<p class="text-[10px] text-[#64748b]">부동산 없음</p>'}</div>
-          <button onclick="nwAdd('networth_realestate',{name:'새 부동산',kind:'home',value:0,date:'${today}'})" class="mt-1.5 text-[10px] bg-[#334155] text-white px-2 py-1 rounded active:opacity-70">+ 부동산 추가</button>
+          <button onclick="nwAdd('networth_realestate',{name:'새 부동산',kind:'invest',value:0,tenantDeposit:0,saleCost:0,date:'${today}'})" class="mt-1.5 text-[10px] bg-[#334155] text-white px-2 py-1 rounded active:opacity-70">+ 부동산 추가</button>
         </div>
         <div>
-          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">대출 (이름 · 연결된 부동산 · 잔액 · 기준일)</p>
-          <div class="space-y-1.5">${loanList || '<p class="text-[10px] text-[#64748b]">대출 없음</p>'}</div>
+          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">기타 대출 (연결되지 않은 대출)</p>
+          <div class="space-y-1.5">${loanList || '<p class="text-[10px] text-[#64748b]">기타 대출 없음</p>'}</div>
           <button onclick="nwAdd('networth_loans',{name:'새 대출',linkId:'',balance:0,date:'${today}'})" class="mt-1.5 text-[10px] bg-[#334155] text-white px-2 py-1 rounded active:opacity-70">+ 대출 추가</button>
-          <p class="text-[9px] text-[#64748b] mt-1">연결된 부동산의 층(실거주·투자)에서 빼고, 연결 없는 대출은 현금에서 뺍니다.</p>
-        </div>
-        <div>
-          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">할당 금액 (원)</p>
-          <div class="grid grid-cols-3 gap-2">${allocInput('residence')}${allocInput('invest')}${allocInput('cash')}</div>
-          <p class="text-[9px] mt-1">${nwUpdated(allocIn.updated)}</p>
+          <p class="text-[9px] text-[#64748b] mt-1">부동산을 선택하면 해당 부동산 카드로 이동합니다. 연결 없는 대출은 현금에서 뺍니다.</p>
         </div>
         <div>
           <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">채권·예금 잔액 (스냅샷에 없는 것만)</p>
@@ -3009,11 +3214,15 @@
           <span class="text-sm font-bold">총자산 지도</span>
           <span class="text-[10px] text-[#94a3b8]">${snap ? nwEsc(snap.date) + ' 스냅샷' : '스냅샷 없음'} · 환율 ${fx > 0 ? fx.toLocaleString('ko-KR') : '없음'}</span>
         </div>
+        ${snap && (!snap.apiUpdated || !snap.uploadDate || !snap.riaIncluded) ? '<p class="text-[10px] text-amber-400 mb-1">자료 일부 미확인 · 현재 확인된 자산 합계</p>' : ''}
+        <p class="text-[10px] text-[#64748b]">총자산</p>
+        <p class="text-[22px] font-bold leading-tight mb-2">${actual.ok ? nwW(actual.grossAssets) : '자료 없음'}</p>
         <p class="text-[10px] text-[#64748b]">순자산</p>
         ${top}
-        <div class="flex justify-between text-[11px] mt-2"><span class="text-[#94a3b8]">부동산 합계</span><span>${nwW(reTotal)}</span></div>
+        <div class="flex justify-between text-[11px] mt-2"><span class="text-[#94a3b8]">부동산 매가 합계</span><span>${nwW(reTotal)}</span></div>
+        <div class="flex justify-between text-[11px] mt-1"><span class="text-[#94a3b8]">부동산 순자산</span><span>${nwW(reEquity)}</span></div>
         <div class="grid grid-cols-3 gap-2 mt-2">${tile('residence', actual.residence)}${tile('invest', actual.invest)}${tile('cash', actual.cash)}</div>
-        <p class="text-[10px] text-[#94a3b8] mt-2">비고: ${loanNote}</p>
+        <p class="text-[10px] text-[#94a3b8] mt-2">비고: 반환할 전세보증금 ${nwW(depositTotal)} · ${loanNote}</p>
         ${reality}
       </div>
       <div class="px-4 py-3 border-t border-[#334155]">
@@ -3023,20 +3232,37 @@
       <div class="px-4 py-3 border-t border-[#334155]">
         <div class="flex items-center justify-between mb-2">
           <span class="text-xs font-bold">세 층 막대</span>
-          <span class="flex gap-2 text-[10px] text-[#94a3b8]">${['residence', 'invest', 'cash'].map(k => `<span class="flex items-center gap-1"><span class="inline-block w-2 h-2 rounded-sm" style="background:${NW_COLORS[k]}"></span>${NW_LABELS[k]}</span>`).join('')}</span>
+          <span class="text-[10px] text-[#94a3b8]">점선 = 가상 대출</span>
         </div>
-        ${nwBar('실제', actual, max)}
-        ${nwBar('할당', alloc, max)}
-        ${nwBar('배정', assigned, max, waiting !== null ? ` <span class="text-[10px] font-normal text-[#94a3b8]">· 대기자금 ${nwShort(waiting)}</span>` : '')}
-        ${assigned.ok && assigned.partial ? `<p class="text-[9px] text-amber-400 -mt-2 mb-2">배정에서 빠진 전략(자료 없음): ${assigned.missing.map(nwEsc).join(', ')}</p>` : ''}
-        <p class="text-[9px] text-[#64748b]">배정 = 전략 원금 기준(매수금 + 예수금) 합계 · 대기자금 = 할당(투자) − 배정</p>
+        ${nwBar('실제 · 순자산', actual.ok ? actual.netWorth : null, max, '#3b82f6')}
+        ${nwBar('실거주 할당', residenceAlloc.actual, max, '#d97706', residenceAlloc.virtual)}
+        ${nwBar('배정 · 금융자산', actual.ok ? actual.financial : null, max, '#10b981')}
+        ${residenceAlloc.missing.length ? `<p class="text-[10px] text-amber-400">가용금 미확인: ${residenceAlloc.missing.map(nwEsc).join(', ')}</p>` : ''}
+        <div class="grid grid-cols-2 gap-2 mt-2">
+          <div class="bg-[#0f172a] rounded-lg p-2.5"><p class="text-[10px] text-[#94a3b8]">실거주 실제 가용자산</p><p class="font-semibold text-sm">${nwW(residenceAlloc.actual)}</p></div>
+          <div class="bg-[#0f172a] rounded-lg p-2.5 border border-dashed border-amber-400"><p class="text-[10px] text-[#94a3b8]">가상 대출 (갚을 돈)</p><p class="font-semibold text-sm">${nwW(residenceAlloc.virtual)}</p></div>
+        </div>
+        <button onclick="nwResidenceOpen=!nwResidenceOpen;renderNetworth(true)" class="w-full flex justify-between text-xs border border-[#334155] rounded-lg px-3 py-2 mt-2 active:opacity-70"><span>실거주 자산 선택 · 가상 대출 추가</span><span>${nwResidenceOpen ? '▲' : '▼'}</span></button>
+        ${nwResidenceOpen ? `<div class="space-y-3 mt-3">
+        <div>
+          <label class="text-[10px] text-[#94a3b8] font-medium">지금 사는 집 보증금 (이사 때 돌려받을 돈)</label>
+          <input type="number" min="0" class="${inCls} mt-1" value="${E.num(homeDeposit.value) ?? ''}" placeholder="0" onchange="nwSetHomeDeposit(this.value)">
+        </div>
+        <div>
+          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">실거주 할당 · 추가할 자산 선택</p>
+          <div class="space-y-1.5">${residenceRows}</div>
+          <p class="text-[10px] text-[#94a3b8] font-medium mt-3 mb-1.5">가상 대출</p>
+          <div class="space-y-1.5">${virtualList}</div>
+          <button onclick="nwAdd('networth_virtual',{name:'새 가상 대출',value:0})" class="mt-1.5 text-[10px] bg-[#334155] text-white px-2 py-1 rounded active:opacity-70">+ 가상 대출 추가</button>
+        </div>
+        </div>` : ''}
       </div>
       <div class="px-4 py-3 border-t border-[#334155]">
         <p class="text-xs font-bold mb-2">전략별 (평가 기준 = 평가액 + 예수금 · 원금 기준 = 매수금 + 예수금)</p>
         <div class="space-y-1.5">${tblRows}</div>
       </div>
       <button onclick="nwInputsOpen=!nwInputsOpen;renderNetworth(true)" class="w-full px-4 py-2 text-xs text-[#64748b] border-t border-[#334155] flex items-center justify-between active:opacity-70">
-        <span>부동산 · 대출 · 할당 · 채권예금 · 계좌 연결 입력</span><span>${nwInputsOpen ? '▲' : '▼'}</span>
+        <span>부동산 · 대출 · 채권예금 · 계좌 연결 입력</span><span>${nwInputsOpen ? '▲' : '▼'}</span>
       </button>
       ${nwInputsOpen ? `<div class="border-t border-[#334155]">${inputs}</div>` : ''}`;
   }
@@ -3051,7 +3277,17 @@
     const items = nwList(key);
     const it = items.find(x => x.id === id);
     if (!it) return;
-    it[field] = ['value', 'balance'].includes(field) ? (parseFloat(value) || 0) : value;
+    if (['tenantDeposit', 'saleCost', 'balance'].includes(field) || (key === 'networth_virtual' && field === 'value')) {
+      const amount = value.trim() === '' ? 0 : Number(value);
+      if (!Number.isFinite(amount) || amount < 0) {
+        showToast('⚠️ 0 이상의 금액만 입력할 수 있어요', 'error');
+        renderNetworth(true);
+        return;
+      }
+      it[field] = amount;
+    } else {
+      it[field] = field === 'value' ? (parseFloat(value) || 0) : value;
+    }
     it.updated = Date.now();
     nwSet(key, { items });
   }
@@ -3070,12 +3306,21 @@
     }
     nwSet(key, { items: next });
   }
-  function nwSetAlloc(k, value) {
-    const a = nwGet('networth_alloc', {});
-    const v = String(value).trim();
-    a[k] = v === '' ? null : (parseFloat(v) || 0);
-    a.updated = Date.now();
-    nwSet('networth_alloc', a);
+  function nwSetHomeDeposit(value) {
+    const amount = value.trim() === '' ? 0 : Number(value);
+    if (!Number.isFinite(amount) || amount < 0) { showToast('0 이상의 금액을 입력하세요', 'error'); renderNetworth(true); return; }
+    nwSet('networth_home_deposit', { value: amount, updated: Date.now() });
+  }
+  function nwSetResidence(id, field, value) {
+    const data = nwGet('networth_residence_alloc', { map: {} });
+    data.map = data.map || {};
+    if (field !== 'selected') {
+      value = value.trim() === '' ? null : Number(value);
+      if (value !== null && (!Number.isFinite(value) || value < 0)) { showToast('0 이상의 금액을 입력하세요', 'error'); renderNetworth(true); return; }
+    }
+    data.map[id] = { ...data.map[id], [field]: value };
+    data.updated = Date.now();
+    nwSet('networth_residence_alloc', data);
   }
   function nwSetMap(id, acctKey) {
     const m = nwGet('networth_acct_map', { map: {} });
@@ -3353,7 +3598,7 @@
         ${x.washNote ? `<p class="text-[9px] text-[#475569] mt-0.5">${x.washNote}</p>` : ''}
       </div>`;
     }).join('');
-    el.innerHTML = `<p class="text-[10px] text-[#64748b] font-medium mb-2">시드 원장 · 최초원금 → 추가입금 → 현재시드 → 매수금</p><div class="space-y-2">${blocks}</div>`;
+    el.innerHTML = `<p class="text-[10px] text-[#64748b] font-medium mb-2">최초원금 → 추가입금 → 현재시드 → 매수금</p><div class="space-y-2">${blocks}</div>`;
   }
 
   function renderOverviewHeader() {
@@ -4342,6 +4587,8 @@ function doGet(e) {
     renderOverviewConfig();
     loadAssetsSnapshot();
     renderAssetsTab();
+    loadMeritzApiConfig();
+    refreshMeritzAssets(true);
 
     // 접속 시 가격 자동 새로고침 (백그라운드) — 완료 후 오늘 지난 슬롯은 완료 처리(중복 fetch 방지)
     fetchAllPrices().then(markPastSlotsCoveredToday);
