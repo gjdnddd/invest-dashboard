@@ -512,6 +512,9 @@
         </details>
       </div>
 
+      <div class="flex justify-end">
+        <button id="nw-record-history-btn" onclick="nwRecordHistory()" class="bg-blue-600 text-white px-3 py-2 text-xs rounded-lg font-medium active:opacity-70">스냅샷 기록</button>
+      </div>
       <!-- 총자산 지도 (스냅샷이 없어도 보임 · 내용은 renderNetworth가 그림) -->
       <div id="nw-card" class="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden"
            onfocusout="setTimeout(() => { if (nwPending) renderNetworth(); }, 0)"></div>
@@ -1198,6 +1201,7 @@
   <!-- 계산 모듈: 아래 본문 스크립트가 시작할 때 바로 쓰므로 먼저 불러온다 -->
   <script src="strategy-engine.js"></script>
   <script src="networth-engine.js"></script>
+  <script src="networth-history.js"></script>
   <script src="assets-api.js"></script>
   <script>
   // ══════════════════════════════════
@@ -2877,6 +2881,11 @@
   const NW_STALE_DAYS = 90;
   let nwInputsOpen = false;
   let nwResidenceOpen = false;
+  let nwHistoryOpen = false;
+  let nwHistoryDetail = null;
+  let nwHistoryBusy = false;
+  let nwHistoryNotice = '';
+  const NW_HISTORY_FILE = 'networth_history.json';
   let nwPending = false;
 
   function nwGet(k, def) {
@@ -2919,9 +2928,18 @@
     return { evalValue, principal, cash, seed };
   }
 
+  function nwExternalSeed(id) {
+    const entered = seedLedgerData()[id]?.seed;
+    if (id === 'vr') return NetworthEngine.seedChoice(entered, vrGistData?.vr_seed);
+    const original = NetworthEngine.num(mumaeGistData?.initial_totalSeed);
+    return NetworthEngine.seedChoice(entered, original > 0 ? original : null, StrategyEngine.FIXED.moomae);
+  }
+
   // 전략별 숫자 (평가 기준 = 평가액 + 예수금, 원금 기준 = 매수금 + 예수금). 기존 화면 계산을 그대로 쓴다.
   function nwStrategyRows() {
     const F = (window.StrategyEngine && StrategyEngine.FIXED) || {};
+    const led = seedLedgerData();
+    const ledgerSeed = (id, fallback) => NetworthEngine.num(led[id]?.seed) ?? NetworthEngine.num(fallback);
     const tqqq = parseFloat(localStorage.getItem('tcc_tqqq_price') || '0');
     const soxl = parseFloat(localStorage.getItem('sc_soxl_price')  || '0');
     const hist = k => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch (_) { return []; } };
@@ -2930,22 +2948,22 @@
 
     const tc = calcPosition(hist('tcc_tcore')), ts = calcPosition(hist('tcc_tcycle'));
     const tccCash = parseFloat(localStorage.getItem('tcc_cash') || '0') || 0;
-    rows.push({ id: 'tcc', name: 'TCC (T코어+T사이클)', currency: 'USD', seed: (F.tcore || 0) + (F.tcycle || 0),
+    rows.push({ id: 'tcc', name: 'TCC (T코어+T사이클)', currency: 'USD', seed: (ledgerSeed('tcore', F.tcore) || 0) + (ledgerSeed('tcycle', F.tcycle) || 0),
       evalValue: evalOf(tc.currentShares + ts.currentShares, tqqq, tccCash),
       principal: tc.costBasis + ts.costBasis + tccCash, ledgerCash: tccCash });
 
     const sc = calcPosition(hist('sc_history'));
     const scCash = parseFloat(localStorage.getItem('sc_cash') || '0') || 0;
-    rows.push({ id: 'scycle', name: 'S사이클', currency: 'USD', seed: F.scycle ?? null,
+    rows.push({ id: 'scycle', name: 'S사이클', currency: 'USD', seed: ledgerSeed('scycle', F.scycle),
       evalValue: evalOf(sc.currentShares, soxl, scCash), principal: sc.costBasis + scCash, ledgerCash: scCash });
 
     if (vrGistData) {
       const sh = parseFloat(vrGistData.vr_shares) || 0, pool = parseFloat(vrGistData.vr_pool) || 0;
       const vrSeed = NetworthEngine.num(vrGistData.vr_seed);
-      rows.push({ id: 'vr', name: 'VR', currency: 'USD', seed: vrSeed, evalValue: evalOf(sh, tqqq, pool),
+      rows.push({ id: 'vr', name: 'VR', currency: 'USD', seed: nwExternalSeed('vr').value, evalValue: evalOf(sh, tqqq, pool),
         principal: vrSeed, ledgerCash: pool, note: '원금 = 입금 누계(VR은 평단 기록 없음)' });
     } else {
-      rows.push({ id: 'vr', name: 'VR', currency: 'USD', seed: null, evalValue: null, principal: null, ledgerCash: null, note: 'VR 자료 없음 · 전략현황 탭에서 불러오기' });
+      rows.push({ id: 'vr', name: 'VR', currency: 'USD', seed: nwExternalSeed('vr').value, evalValue: null, principal: null, ledgerCash: null, note: 'VR 자료 없음 · 전략현황 탭에서 불러오기' });
     }
 
     if (mumaeGistData) {
@@ -2957,10 +2975,10 @@
         const px = (p.symbol || '').toUpperCase() === 'SOXL' ? soxl : tqqq;
         if (p.hold_qty > 0 && !(px > 0)) ok = false; else ev += p.hold_qty * px;
       });
-      rows.push({ id: 'mumae', name: '무매', currency: 'USD', seed: F.moomae ?? null,
+      rows.push({ id: 'mumae', name: '무매', currency: 'USD', seed: nwExternalSeed('mumae').value,
         evalValue: ok ? ev + (total - cost) : null, principal: total, ledgerCash: total - cost, note: '원금 = 현재 시드(재투자 이익 포함)' });
     } else {
-      rows.push({ id: 'mumae', name: '무매', currency: 'USD', seed: F.moomae ?? null, evalValue: null, principal: null, ledgerCash: null, note: '무매 자료 없음 · 전략현황 탭에서 불러오기' });
+      rows.push({ id: 'mumae', name: '무매', currency: 'USD', seed: nwExternalSeed('mumae').value, evalValue: null, principal: null, ledgerCash: null, note: '무매 자료 없음 · 전략현황 탭에서 불러오기' });
     }
 
     for (const [id, key, px, name] of [['thard', 'thard_history', tqqq, 'T하드'], ['shard', 'shard_history', soxl, 'S하드']]) {
@@ -3001,13 +3019,7 @@
       ${virtual > 0 ? `<p class="text-[10px] text-[#94a3b8] mt-1">실제 ${nwShort(value)} + 가상 대출 ${nwShort(virtual)} (갚을 돈)</p>` : ''}</div>`;
   }
 
-  function renderNetworth(force) {
-    const card = document.getElementById('nw-card');
-    if (!card || !window.NetworthEngine) return;
-    // 입력 중에는 다시 그리지 않는다(값 업데이트로 입력칸이 지워지지 않게). 포커스가 빠지면 그린다.
-    const act = document.activeElement;
-    if (!force && act && card.contains(act) && /INPUT|SELECT/.test(act.tagName)) { nwPending = true; return; }
-    nwPending = false;
+  function nwBuildModel() {
     const E = NetworthEngine;
     const snap = assetsSnapshot;
     const fx = getUsdKrwRate();
@@ -3036,6 +3048,220 @@
       { id:'pension', label:'퇴직연금', value:pen.evalValue, allowCosts:true, financial:true }
     ];
     const residenceAlloc = E.residenceAllocation(residenceAssets, residenceSelections, virtualLoans, residenceData.financialExtra);
+    return { E, snap, fx, re, loans, residenceData, virtualLoans, homeDeposit, bonds, acctMap, pen, actual, rows, splits, check, principal, properties, residenceAlloc };
+  }
+
+  function nwBuildHistoryRecord() {
+    const m = nwBuildModel();
+    if (!m.actual.ok) return null;
+    const recordedAt = new Date().toISOString();
+    const date = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+    const accounts = m.snap?.accounts || [];
+    const accountKeys = new Set(accounts.map(a => a.key));
+    const choices = new Set(m.residenceAlloc.rows.map(r => r.id));
+    const seeds = Object.fromEntries(Object.entries(seedLedgerData()).map(([id, row]) => [id, { initial:m.E.num(row.initial), added:m.E.num(row.added), seed:m.E.num(row.seed) }]));
+    for (const id of ['vr','mumae']) seeds[id] = { ...seeds[id], seed:nwExternalSeed(id).value };
+    return {
+      date, recordedAt, totalAssets:m.actual.grossAssets, netWorth:m.actual.netWorth, financial:m.actual.financial,
+      categories: { residence:m.actual.residence, invest:m.actual.invest, cash:m.actual.cash },
+      residence: { actual:m.residenceAlloc.actual, virtual:m.residenceAlloc.virtual, total:m.residenceAlloc.total, financialUsed:m.residenceAlloc.financialUsed, financialRemaining:m.residenceAlloc.financialRemaining },
+      totals: { realEstate:m.actual.realEstateTotal, tenantDeposits:m.actual.tenantDepositTotal, loans:m.actual.loanTotal, homeDeposit:m.actual.residenceDeposit },
+      sources: { uploadDate:m.snap?.uploadDate || null, apiUpdated:m.snap?.apiUpdated || null, partial:!m.snap?.apiUpdated || !m.snap?.uploadDate || !m.snap?.riaIncluded, fx:m.fx > 0 ? m.fx : null },
+      strategies: m.rows, seedLedger: seeds,
+      calculations: { financialPrincipal:m.principal, strategyCash:m.splits, reserveCheck:m.check, actualLayerTotal:m.actual.total, financialSnapshotDifference:m.actual.snapDiff },
+      inputs: {
+        realEstate:m.properties, loans:m.loans, bonds:m.bonds, homeDeposit:m.homeDeposit,
+        virtualLoans:m.virtualLoans, pension:{ ...m.pen, holdings:getPensionHoldings(), seeds:getPensionSeeds() },
+        residenceSelection: { financialExtra:m.residenceData.financialExtra ?? null, map:Object.fromEntries(Object.entries(m.residenceData.map || {}).filter(([id]) => choices.has(id))) },
+        residenceRows:m.residenceAlloc.rows,
+        accountMap:Object.fromEntries(Object.entries(m.acctMap).filter(([,key]) => accountKeys.has(key))),
+        financialAccounts:accounts.map(a => ({ key:a.key, label:a.alias || a.name || '계좌', total:m.E.num(a.total), krStock:m.E.num(a.krStock), usStock:m.E.num(a.usStock), krwDep:m.E.num(a.krwDep), fxDepKrw:m.E.num(a.fxDepKrw), sgovVal:m.E.num(a.sgovVal), krStockBuyKrw:m.E.num(a.krStockBuyKrw), usStockBuyUsd:m.E.num(a.usStockBuyUsd), isInvest:!!a.isInvest }))
+      }
+    };
+  }
+
+  function nwReadHistoryState() {
+    const raw = localStorage.getItem('networth_history');
+    return raw ? NetworthHistory.validateState(JSON.parse(raw)) : NetworthHistory.emptyState();
+  }
+  function nwSaveHistoryState(state) {
+    localStorage.setItem('networth_history', JSON.stringify(NetworthHistory.validateState(state)));
+  }
+  function nwHistoryConfig() {
+    const { id, token } = getGistConfig();
+    return id && token ? { id, token } : null;
+  }
+  async function nwHistoryFetch(url, options, asText = false) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+      const response = await fetch(url, { ...options, signal:controller.signal });
+      if (!response.ok) throw new Error(`기록 조회 또는 저장 실패 (${response.status})`);
+      return asText ? await response.text() : await response.json();
+    } finally { clearTimeout(timeout); }
+  }
+  async function nwHistoryFromGist(gist) {
+    if (gist.public !== false || gist.files?.['meritz_balance.json']) throw new Error('기존 비공개 투자 Gist 확인 필요');
+    const file = gist.files?.[NW_HISTORY_FILE];
+    if (!file) return { document:NetworthHistory.empty(), text:null };
+    let text = file.content;
+    if (file.truncated) {
+      const url = new URL(file.raw_url);
+      if (url.protocol !== 'https:' || url.hostname !== 'gist.githubusercontent.com') throw new Error('기록 파일 주소 오류');
+      text = await nwHistoryFetch(url.href, { credentials:'omit', cache:'no-store', redirect:'error' }, true);
+    }
+    return { document:NetworthHistory.validate(JSON.parse(text)), text };
+  }
+  async function nwHistoryRequest(config, method = 'GET', document = null) {
+    if (config.id === localStorage.getItem('meritz_gist_id')) throw new Error('메리츠 조회 전용 Gist를 사용할 수 없습니다');
+    const gist = await nwHistoryFetch(`https://api.github.com/gists/${encodeURIComponent(config.id)}`, {
+      method, headers:{ Authorization:`Bearer ${config.token}`, Accept:'application/vnd.github+json', 'Content-Type':'application/json' },
+      ...(document ? { body:JSON.stringify({ files:{ [NW_HISTORY_FILE]:{ content:JSON.stringify(document) } } }) } : {}),
+      cache:'no-store', credentials:'omit', redirect:'error'
+    });
+    return nwHistoryFromGist(gist);
+  }
+  async function nwReceiveHistory(gist) {
+    if (nwHistoryBusy) return;
+    try {
+      const remote = await nwHistoryFromGist(gist);
+      if (nwHistoryBusy) return;
+      const local = nwReadHistoryState();
+      const state = remote.text === null ? NetworthHistory.recoverMissingFile(local) : NetworthHistory.mergeRemote(local, remote.document);
+      nwSaveHistoryState(state);
+      nwHistoryNotice = state.pending.length ? '이 기기 저장 · Gist 동기화 대기' : 'Gist 기록 불러오기 완료';
+      renderNetworth();
+    } catch (_) { nwHistoryNotice = '기록 불러오기 실패 · 이 기기 기록 유지'; }
+  }
+  async function nwReadLatestHistory() {
+    const config = nwHistoryConfig();
+    if (!config) return false;
+    try {
+      const remote = await nwHistoryRequest(config);
+      const local = nwReadHistoryState();
+      nwSaveHistoryState(remote.text === null ? NetworthHistory.recoverMissingFile(local) : NetworthHistory.mergeRemote(local, remote.document));
+      return true;
+    } catch (_) { nwHistoryNotice = '기록 조회 실패 · 이 기기 기록 유지'; return false; }
+  }
+  async function nwFlushHistory() {
+    const config = nwHistoryConfig();
+    if (!config) { nwHistoryNotice = '이 기기 저장 · Gist 연동 필요'; return; }
+    let state = nwReadHistoryState();
+    if (!state.pending.length) { nwHistoryNotice = 'Gist 기록 동기화 완료'; return; }
+    const remote = await nwHistoryRequest(config);
+    if (remote.text === null) { state = NetworthHistory.recoverMissingFile(state); nwSaveHistoryState(state); }
+    const conflicts = NetworthHistory.conflicts(remote.document, state.pending);
+    if (conflicts.length && !confirm('다른 기기에서 ' + conflicts.join(', ') + ' 기록이 수정되었습니다. 이 기기의 변경을 적용할까요?')) {
+      nwHistoryNotice = '기록 충돌 · 이 기기 변경 보관 중'; return;
+    }
+    const pending = state.pending;
+    const document = { version:1, records:NetworthHistory.mergeRemote(state, remote.document).records };
+    // 기존 Gist의 다른 파일은 쓰지 않고, 같은 기록 파일이 바뀌었는지 다시 확인한다.
+    const latest = await nwHistoryRequest(config);
+    if (latest.text !== remote.text) throw new Error('다른 기기에서 기록이 변경됨');
+    const saved = await nwHistoryRequest(config, 'PATCH', document);
+    if (JSON.stringify(saved.document) !== JSON.stringify(document)) throw new Error('기록 저장 확인 실패');
+    state = NetworthHistory.acknowledge(nwReadHistoryState(), pending, saved.document);
+    nwSaveHistoryState(state);
+    nwHistoryNotice = state.pending.length ? '이 기기 변경 · 추가 동기화 대기' : 'Gist 기록 동기화 완료';
+  }
+  async function nwRunHistory(action) {
+    if (nwHistoryBusy) return;
+    nwHistoryBusy = true;
+    const recordButton = document.getElementById('nw-record-history-btn');
+    if (recordButton) recordButton.disabled = true;
+    renderNetworth();
+    try { await action(); }
+    catch (_) { nwHistoryNotice = '스냅샷 기록 또는 Gist 동기화 실패 · 이 기기 저장 상태 확인'; showToast(nwHistoryNotice, 'error', { tag:'nw-history-fail' }); }
+    finally { nwHistoryBusy = false; if (recordButton) recordButton.disabled = false; renderNetworth(); }
+  }
+  function nwRecordHistory() {
+    const record = nwBuildHistoryRecord();
+    if (!record) { showToast('총자산 계산에 필요한 자료가 없습니다.', 'error'); return; }
+    return nwRunHistory(async () => {
+      await nwReadLatestHistory();
+      const state = nwReadHistoryState();
+      if (state.records.some(r => r.date === record.date) && !confirm(record.date + ' 스냅샷이 이미 있습니다. 덮어쓸까요?')) return;
+      nwSaveHistoryState(NetworthHistory.queue(state, record.date, record));
+      nwHistoryOpen = true;
+      nwHistoryDetail = record.date;
+      nwHistoryNotice = '이 기기 저장 완료 · Gist 동기화 중';
+      renderNetworth();
+      await nwFlushHistory();
+    });
+  }
+  function nwDeleteHistory(date) {
+    return nwRunHistory(async () => {
+      await nwReadLatestHistory();
+      const state = nwReadHistoryState();
+      if (!state.records.some(r => r.date === date) || !confirm(date + ' 스냅샷을 지울까요?')) return;
+      nwSaveHistoryState(NetworthHistory.queue(state,date,null));
+      if (nwHistoryDetail === date) nwHistoryDetail = null;
+      nwHistoryNotice = '이 기기 기록 삭제 완료 · Gist 동기화 중';
+      await nwFlushHistory();
+    });
+  }
+  function nwSyncHistory() { return nwRunHistory(async () => {
+    const loaded = await nwReadLatestHistory();
+    if (loaded || nwReadHistoryState().pending.length || !nwHistoryConfig()) await nwFlushHistory();
+  }); }
+  function nwToggleHistoryDetail(date) { nwHistoryDetail = nwHistoryDetail === date ? null : date; renderNetworth(true); }
+  function nwHistoryDetailMarkup(record) {
+    const amount = (label, value) => `<div class="flex justify-between text-[11px]"><span class="text-[#94a3b8]">${label}</span><span>${nwW(value)}</span></div>`;
+    const strategyAmount = (label, value, krw, currency) => `<div class="flex justify-between text-[11px]"><span class="text-[#94a3b8]">${label}</span><span>${currency === 'USD' && value !== null && value !== undefined ? '$' + Number(value).toLocaleString('en-US', { maximumFractionDigits:2 }) + ' · ' : ''}${nwW(krw)}</span></div>`;
+    const strategies = (record.strategies || []).map(r => `<div class="rounded bg-[#1e293b] p-2 space-y-1"><p class="text-[11px] font-medium">${nwEsc(r.name)}</p>
+      ${strategyAmount('시드',r.seed,r.seedKrw,r.currency)}${strategyAmount('원금',r.principal,r.principalKrw,r.currency)}${strategyAmount('평가',r.evalValue,r.evalKrw,r.currency)}</div>`).join('');
+    const input = record.inputs || {};
+    const assets = [
+      ...(input.financialAccounts || []).map(a => ({ label:a.label, value:a.total })),
+      ...(input.realEstate || []).map(r => ({ label:r.name || '부동산', value:r.equity })),
+      ...(input.bonds || []).map(b => ({ label:b.name || '채권·예금', value:b.value })),
+      { label:'내 보증금', value:input.homeDeposit?.value ?? 0 }
+    ];
+    const sources = record.sources || {};
+    return `<div class="mt-2 rounded-lg border border-[#334155] p-2 space-y-2">
+      <p class="text-xs font-semibold">${record.date} 스냅샷 상세</p>
+      <p class="text-[10px] text-[#94a3b8]">수동 ${nwEsc(sources.uploadDate || '없음')} · 메리츠 ${nwEsc(sources.apiUpdated || '없음')}${sources.partial ? ' · 일부 자료 미확인' : ''}</p>
+      ${amount('총자산',record.totalAssets)}${amount('순자산',record.netWorth)}${amount('금융자산',record.financial)}
+      ${amount('실거주 실제 가용자산',record.residence.actual)}${amount('가상 대출',record.residence.virtual)}
+      <details class="text-[11px] text-[#94a3b8]"><summary class="cursor-pointer font-medium">계좌·부동산 순자산·채권·보증금</summary><div class="mt-1 space-y-1">${assets.map(a => amount(nwEsc(a.label),a.value)).join('')}</div></details>
+      <details class="text-[11px] text-[#94a3b8]"><summary class="cursor-pointer font-medium">대출·실거주 사용액</summary><div class="mt-1 space-y-1">
+        ${(input.loans || []).map(l => amount(nwEsc(l.name || '대출'),l.balance)).join('')}
+        ${(input.residenceRows || []).filter(r=>r.selected).map(r=>amount(nwEsc(r.label),r.usable)).join('')}
+        ${amount('금융자산 추가 할당',record.residence.financialUsed)}
+        ${(input.virtualLoans || []).map(l=>amount(nwEsc(l.name || '가상 대출'),l.value)).join('')}</div></details>
+      <p class="text-[11px] font-medium">전략별 기록</p><div class="space-y-1">${strategies}</div>
+      <details class="text-[10px] text-[#94a3b8]"><summary class="cursor-pointer">전체 입력값 및 시드 원장</summary><pre class="whitespace-pre-wrap break-all text-[10px] mt-1">${nwEsc(JSON.stringify({ inputs:record.inputs, seedLedger:record.seedLedger, totals:record.totals, categories:record.categories, calculations:record.calculations }, null, 2))}</pre></details>
+      </div>`;
+  }
+  function nwHistoryMarkup() {
+    let state;
+    try { state = nwReadHistoryState(); } catch (_) { return '<p class="text-xs text-red-400">기기 기록 형식 오류 · 기존 데이터 확인 필요</p>'; }
+    const delta = value => `${value >= 0 ? '+' : ''}${nwShort(value)}`;
+    const rows = state.records.map((record,index) => {
+      const diff = NetworthHistory.difference(record,state.records[index+1]);
+      return `<div class="rounded-lg bg-[#0f172a] p-2 space-y-1">
+        <div class="flex justify-between items-center gap-2"><span class="text-xs font-semibold">${record.date}${record.sources?.partial ? ' <span class="text-amber-400 text-[9px]">일부 자료</span>' : ''}</span>
+          <div class="flex gap-2"><button onclick="nwToggleHistoryDetail('${record.date}')" class="text-[10px] text-blue-400">${nwHistoryDetail===record.date?'닫기':'열기'}</button><button onclick="nwDeleteHistory('${record.date}')" class="text-[10px] text-red-400">삭제</button></div></div>
+        <p class="text-[11px]">총자산 ${nwW(record.totalAssets)} · 순자산 ${nwW(record.netWorth)}</p>
+        <p class="text-[11px]">실거주 할당 ${nwW(record.residence.total)}</p>
+        ${diff ? `<p class="text-[10px] text-[#94a3b8]">직전 대비 총자산 ${delta(diff.totalAssets)} · 순자산 ${delta(diff.netWorth)} · 실거주 ${delta(diff.residence)}</p>` : ''}
+        ${nwHistoryDetail===record.date ? nwHistoryDetailMarkup(record) : ''}
+      </div>`;
+    }).join('');
+    return `<button onclick="nwHistoryOpen=!nwHistoryOpen;renderNetworth(true)" class="w-full flex justify-between items-center text-xs font-medium py-1"><span>스냅샷 기록 ${state.records.length}건</span><span>${nwHistoryOpen?'▲':'▼'}</span></button>
+      <p class="text-[10px] text-[#94a3b8] mt-1">${nwEsc(nwHistoryNotice || (state.pending.length ? '이 기기 저장 · Gist 동기화 대기' : '날짜별 기록 · 이 기기와 Gist'))}</p>
+      ${nwHistoryOpen ? `<div class="space-y-1.5 mt-2">${rows || '<p class="text-[10px] text-[#64748b]">기록 없음</p>'}<button ${nwHistoryBusy?'disabled':''} onclick="nwSyncHistory()" class="text-[10px] text-blue-400 py-2">기록 동기화</button></div>` : ''}`;
+  }
+
+  function renderNetworth(force) {
+    const card = document.getElementById('nw-card');
+    if (!card || !window.NetworthEngine) return;
+    // 입력 중에는 다시 그리지 않는다(값 업데이트로 입력칸이 지워지지 않게). 포커스가 빠지면 그린다.
+    const act = document.activeElement;
+    if (!force && act && card.contains(act) && /INPUT|SELECT/.test(act.tagName)) { nwPending = true; return; }
+    nwPending = false;
+    const { E, snap, fx, re, loans, residenceData, virtualLoans, homeDeposit, bonds, acctMap, pen, actual, rows, splits, check, principal, properties, residenceAlloc } = nwBuildModel();
     const max = Math.max(actual.ok ? Math.abs(actual.netWorth) : 0, actual.ok ? Math.abs(actual.financial) : 0, Math.abs(residenceAlloc.actual) + residenceAlloc.virtual, 1);
     const reTotal = properties.reduce((s, r) => s + r.value, 0);
     const depositTotal = properties.reduce((s, r) => s + r.tenantDeposit, 0);
@@ -3225,6 +3451,9 @@
         <div class="grid grid-cols-3 gap-2 mt-2">${tile('residence', actual.residence)}${tile('invest', actual.invest)}${tile('cash', actual.cash)}</div>
         <p class="text-[10px] text-[#94a3b8] mt-2">비고: 반환할 전세보증금 ${nwW(depositTotal)} · ${loanNote}</p>
         ${reality}
+      </div>
+      <div class="px-4 py-3 border-t border-[#334155]">
+        ${nwHistoryMarkup()}
       </div>
       <div class="px-4 py-3 border-t border-[#334155]">
         <p class="text-xs font-bold mb-2">대기자금 점검</p>
@@ -3585,13 +3814,28 @@
     if (!led[id]) { showToast('⚠️ 원장에 없는 전략입니다', 'error'); return; }
     led[id].initial = initial; led[id].added = added;
     localStorage.setItem('seed_ledger', JSON.stringify(led));
-    renderSeedLedger();
+    renderSeedLedger(true);
+    renderNetworth();
     pushInvestData();
     showToast('시드 원장 저장 · 이 기기에 반영, Gist 연동 시 동기화', 'ok');
   }
-  function renderSeedLedger() {
+  function saveExternalSeed(id) {
+    if (!['vr', 'mumae'].includes(id)) return;
+    const value = document.getElementById('sl-seed-' + id).value.trim();
+    const amount = value === '' ? null : Number(value);
+    if (amount !== null && (!Number.isFinite(amount) || amount < 0)) { showToast('0 이상의 시드를 입력하세요', 'error'); return; }
+    const led = structuredClone(seedLedgerData());
+    led[id] = { ...led[id], seed: amount };
+    localStorage.setItem('seed_ledger', JSON.stringify(led));
+    renderSeedLedger(true);
+    renderNetworth();
+    pushInvestData();
+    showToast('시드 저장 · Gist 연동 시 동기화', 'ok');
+  }
+  function renderSeedLedger(force = false) {
     const el = document.getElementById('seed-ledger-card');
     if (!el || !window.StrategyEngine) return;
+    if (!force && el.contains(document.activeElement) && document.activeElement?.tagName === 'INPUT') return;
     const hist = k => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch (_) { return []; } };
     const L = StrategyEngine.seedLedger({ seed_ledger: seedLedgerData(), tcc_tcore: hist('tcc_tcore'), tcc_tcycle: hist('tcc_tcycle'),
       sc_history: hist('sc_history'), shard_history: hist('shard_history') });
@@ -3614,7 +3858,21 @@
         ${x.washNote ? `<p class="text-[9px] text-[#475569] mt-0.5">${x.washNote}</p>` : ''}
       </div>`;
     }).join('');
-    el.innerHTML = `<p class="text-[10px] text-[#64748b] font-medium mb-2">최초원금 → 추가입금 → 현재시드 → 매수금</p><div class="space-y-2">${blocks}</div>`;
+    const externalBlocks = [['vr', 'VR'], ['mumae', '무매']].map(([id, name]) => {
+      const seed = nwExternalSeed(id);
+      const sourceLabel = seed.source === 'manual' ? '직접 입력' : seed.source === 'gist' ? '자동 원금' : seed.source === 'default' ? '기존 기본 시드' : '자료 없음';
+      const original = id === 'vr' ? NetworthEngine.num(vrGistData?.vr_seed) : NetworthEngine.num(mumaeGistData?.initial_totalSeed);
+      const current = id === 'mumae' ? NetworthEngine.num(mumaeGistData?.totalSeed) : original;
+      return `<div class="bg-[#0f172a] rounded-lg p-3 space-y-1">
+        <p class="text-xs font-bold">${name}</p>
+        <label class="flex justify-between items-center text-xs gap-2"><span class="text-[#94a3b8]">기록용 시드 ($)</span><input type="number" min="0" step="0.01" id="sl-seed-${id}" value="${seed.value ?? ''}" placeholder="자동" class="w-28 bg-[#1e293b] border border-[#334155] rounded px-2 py-0.5 text-right text-xs text-white outline-none focus:border-blue-500"></label>
+        <p class="text-[9px] text-[#94a3b8]">${sourceLabel} · 비우고 저장하면 자동 값으로 복원</p>
+        ${row(id === 'mumae' ? '자체 최초원금' : '입금 누계', usd(original))}
+        ${id === 'mumae' ? row('현재시드 (재투자 포함)', usd(current)) : ''}
+        <div class="flex justify-end"><button onclick="saveExternalSeed('${id}')" class="text-[10px] bg-blue-600 text-white px-3 py-1 rounded-lg active:opacity-70">입력 저장</button></div>
+      </div>`;
+    }).join('');
+    el.innerHTML = `<p class="text-[10px] text-[#64748b] font-medium mb-2">최초원금 → 추가입금 → 현재시드 → 매수금</p><div class="space-y-2">${blocks}${externalBlocks}</div>`;
   }
 
   function renderOverviewHeader() {
@@ -3866,6 +4124,7 @@
       if (!content) throw new Error('vr_data.json 없음');
       vrGistData = JSON.parse(content);
       renderVrCard(vrGistData);
+      renderSeedLedger();
       renderNetworth();
       if (vrGistData && mumaeGistData) { document.getElementById('rebalance-hint').classList.add('hidden'); }
     } catch (err) {
@@ -3941,6 +4200,7 @@
       if (!content) throw new Error('mumae_data.json 없음');
       mumaeGistData = JSON.parse(content);
       renderMumaeCard(mumaeGistData);
+      renderSeedLedger();
       renderNetworth();
       if (vrGistData && mumaeGistData) { document.getElementById('rebalance-hint').classList.add('hidden'); }
     } catch (err) {
@@ -4039,6 +4299,7 @@
       }
       const gist = await res.json();
       primeServerPrices(gist);
+      nwReceiveHistory(gist);
       const content = gist.files?.['invest_data.json']?.content;
       // 첫 사용 시엔 파일이 아직 없음 — 오류 아님(첫 저장 때 생성됨)
       if (!content) { syncErr.pull = null; renderSyncStatus(); return; }

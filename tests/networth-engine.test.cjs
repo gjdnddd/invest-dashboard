@@ -117,6 +117,14 @@ test('금융자산 자료 없음과 빈 추가 금액을 처리하며 가용액�
   assert.equal(N.residenceAllocation(assets,selected,[],300).financialUsed,250);
 });
 
+test('VR·무매 기록용 시드는 직접 입력, 자체 원금, 기존 기본값 순으로 선택한다',()=>{
+  assert.deepEqual(N.seedChoice(null,800,700),{value:800,automatic:800,source:'gist'});
+  assert.deepEqual(N.seedChoice(900,800,700),{value:900,automatic:800,source:'manual'});
+  assert.equal(N.seedChoice(0,800,700).value,0);
+  assert.equal(N.seedChoice('',null,700).value,700);
+  assert.equal(N.seedChoice(null,null).value,null);
+});
+
 test('부동산 0건·대출 0건이면 금융자산만',()=>{
   const r=N.actualLayer({snapshot:snap(),realEstate:[],loans:[]});
   assert.equal(r.realEstateTotal,0); assert.equal(r.loanTotal,0); assert.equal(r.netWorth,1000);

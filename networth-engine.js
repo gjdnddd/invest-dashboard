@@ -143,6 +143,13 @@
     return { ok: true, residence: h || 0, invest: i || 0, cash: c || 0, total: (h || 0) + (i || 0) + (c || 0) };
   }
 
+  // 사용자가 입력한 전략 시드를 우선하되, 비워두면 기존 전략 자료의 값을 불러온다.
+  function seedChoice(entered, original, fallback = null) {
+    const manual = num(entered), source = num(original), defaultValue = num(fallback);
+    return { value: manual ?? source ?? defaultValue, automatic: source ?? defaultValue,
+      source: manual !== null ? 'manual' : source !== null ? 'gist' : defaultValue !== null ? 'default' : 'missing' };
+  }
+
   // 전략 행을 원화로 바꾼다. row: { id, name, currency:'USD'|'KRW', seed, evalValue, principal, ledgerCash, note }
   function toKrw(v, currency, fx) {
     if (v === null || v === undefined) return null;
@@ -229,5 +236,5 @@
     return alloc.invest - assigned.invest;
   }
 
-  return { TONGAN, USBOND, num, bondsByAccount, classifyAccount, snapshotReserves, snapshotPrincipal, propertyAmounts, actualLayer, residenceAllocation, allocLayer, strategyRowsKrw, assignedLayer, splitStrategyCash, reserveCheck, waitingFunds };
+  return { TONGAN, USBOND, num, bondsByAccount, classifyAccount, snapshotReserves, snapshotPrincipal, propertyAmounts, actualLayer, residenceAllocation, allocLayer, seedChoice, strategyRowsKrw, assignedLayer, splitStrategyCash, reserveCheck, waitingFunds };
 });
