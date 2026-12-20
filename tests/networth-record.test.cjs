@@ -79,3 +79,20 @@ test('record construction errors show a failure message and do not write history
   assert.equal(c.nwHistoryBusy, false);
   assert.equal(button.disabled, false);
 });
+test('unreviewed additional assets cannot silently create a new definitive snapshot',async()=>{
+  const {context:c,model,storage,toasts}=setup();
+  model.reconciliation={unresolved:[{name:'출처 확인 자산'}]};
+  await c.nwRecordHistory();assert.equal(storage.has('networth_history'),false);
+  assert.match(toasts[0][0],/원천을 먼저 확인/);
+});
+test('snapshot preserves purpose checks and source links without rewriting earlier saved records',()=>{
+  const {context:c,model}=setup();
+  model.residenceAlloc.rows=[{id:'account:test:krw'}];model.residenceAlloc.waitingTotal=50;
+  model.residenceData={map:{'account:test:krw':{selected:true,amount:20}},waiting:{'account:test:krw':{selected:true,amount:50}}};
+  model.reconciliation={rows:[{id:'duplicate',sourceType:'included',sourceRef:'account:test:krw',included:false,pending:false}],unresolved:[]};
+  const record=c.nwBuildHistoryRecord(),stored=JSON.parse(JSON.stringify(record));
+  assert.equal(record.inputs.residenceSelection.waiting['account:test:krw'].amount,50);
+  assert.equal(record.inputs.assetSources.rows[0].included,false);
+  model.residenceData.waiting['account:test:krw'].amount=999;
+  assert.equal(stored.inputs.residenceSelection.waiting['account:test:krw'].amount,50);
+});

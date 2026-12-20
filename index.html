@@ -1213,6 +1213,7 @@
   <!-- 계산 모듈: 아래 본문 스크립트가 시작할 때 바로 쓰므로 먼저 불러온다 -->
   <script src="strategy-engine.js"></script>
   <script src="networth-engine.js"></script>
+  <script src="asset-allocation.js"></script>
   <script src="networth-history.js"></script>
   <script src="assets-api.js"></script>
   <script>
@@ -3010,25 +3011,26 @@
     const homeDeposit = nwGet('networth_home_deposit', {});
     const bonds = nwGet('networth_bonds', { items: [] }).items || [];
     const acctMap = nwGet('networth_acct_map', { map: {} }).map || {};
+    const reconciliation = AssetAllocation.reconcileManual(bonds, snap);
 
     const strategyRows = nwStrategyRows(points);
     const pen = strategyRows.find(row => row.id === 'pension');
-    const actual = E.actualLayer({ snapshot: snap, pensionValue: pen.evalValue, realEstate: re, loans, manualBonds: bonds, homeDeposit: homeDeposit.value });
+    const actual = E.actualLayer({ snapshot: snap, pensionValue: pen.evalValue, realEstate: re, loans, manualBonds: reconciliation.included, homeDeposit: homeDeposit.value });
     const rows = E.strategyRowsKrw(strategyRows, fx);
     const splits = E.splitStrategyCash(rows, snap, acctMap, fx);
-    const check = E.reserveCheck({ splits, snapshot: snap, manualBonds: bonds });
+    const check = E.reserveCheck({ splits, snapshot: snap, manualBonds: reconciliation.included });
     const principal = E.snapshotPrincipal(snap, fx);
 
     const properties = re.map(r => ({ ...r, ...E.propertyAmounts(r, loans) }));
     const residenceAssets = [
       { id:'home-deposit', label:'지금 사는 집 보증금', value:E.num(homeDeposit.value) || 0, defaultSelected:true },
       ...properties.map(r => ({ id:`property:${r.id}`, label:r.name || '부동산', value:r.proceeds, defaultSelected:r.kind === 'home' })),
-      ...(snap?.accounts || []).map(a => ({ id:`account:${a.key}`, label:a.alias || a.name || a.key, value:E.num(a.total), financial:true })),
-      ...bonds.map(b => ({ id:`bond:${b.id}`, label:b.name || '채권·예금', value:E.num(b.value), financial:true })),
+      ...AssetAllocation.accountAssets(snap),
+      ...reconciliation.included.map(b => ({ id:`bond:${b.id}`, label:b.name || '채권·예금', value:E.num(b.value), financial:true, source:b.pending?'원천 확인 필요':'외부 추가 자산', date:b.date })),
       { id:'pension', label:'퇴직연금', value:pen.evalValue, allowCosts:true, financial:true }
     ];
-    const residenceAlloc = E.residenceAllocation(residenceAssets, residenceSelections, virtualLoans, residenceData.financialExtra);
-    return { E, snap, fx, re, loans, residenceData, virtualLoans, homeDeposit, bonds, acctMap, pen, actual, rows, splits, check, principal, properties, residenceAlloc };
+    const residenceAlloc = AssetAllocation.allocate(residenceAssets, residenceSelections, residenceData.waiting || {}, virtualLoans, residenceData.financialExtra);
+    return { E, snap, fx, re, loans, residenceData, virtualLoans, homeDeposit, bonds, acctMap, pen, actual, rows, splits, check, principal, properties, residenceAlloc, reconciliation, residenceAssets };
   }
 
   function nwBuildHistoryRecord() {
@@ -3052,7 +3054,8 @@
       inputs: {
         realEstate:m.properties, loans:m.loans, bonds:m.bonds, homeDeposit:m.homeDeposit,
         virtualLoans:m.virtualLoans, pension:{ ...m.pen, holdings:getPensionHoldings(), seeds:getPensionSeeds() },
-        residenceSelection: { financialExtra:m.residenceData.financialExtra ?? null, map:Object.fromEntries(Object.entries(m.residenceData.map || {}).filter(([id]) => choices.has(id))) },
+        residenceSelection: { financialExtra:m.residenceData.financialExtra ?? null, map:Object.fromEntries(Object.entries(m.residenceData.map || {}).filter(([id]) => choices.has(id))), waiting:Object.fromEntries(Object.entries(m.residenceData.waiting || {}).filter(([id]) => choices.has(id))) },
+        assetSources:m.reconciliation ? { version:1, rows:m.reconciliation.rows.map(b=>({id:b.id,sourceType:b.sourceType,sourceRef:b.sourceRef,included:b.included,pending:b.pending})), waitingTotal:m.residenceAlloc.waitingTotal } : null,
         residenceRows:m.residenceAlloc.rows,
         accountMap:Object.fromEntries(Object.entries(m.acctMap).filter(([,key]) => accountKeys.has(key))),
         financialAccounts:accounts.map(a => ({ key:a.key, label:a.alias || a.name || '계좌', total:m.E.num(a.total), krStock:m.E.num(a.krStock), usStock:m.E.num(a.usStock), krwDep:m.E.num(a.krwDep), fxDepKrw:m.E.num(a.fxDepKrw), sgovVal:m.E.num(a.sgovVal), krStockBuyKrw:m.E.num(a.krStockBuyKrw), usStockBuyUsd:m.E.num(a.usStockBuyUsd), isInvest:!!a.isInvest }))
@@ -3157,6 +3160,8 @@
   }
   function nwRecordHistory() {
     return nwRunHistory(async () => {
+      const unresolved = nwBuildModel().reconciliation?.unresolved || [];
+      if (unresolved.length) { showToast('추가 입력 자산의 원천을 먼저 확인하세요: ' + unresolved.map(b=>b.name||'이름 없음').join(', '), 'error'); return; }
       const record = nwBuildHistoryRecord();
       if (!record) { showToast('총자산 계산에 필요한 자료가 없습니다.', 'error'); return; }
       await nwReadLatestHistory();
@@ -3241,7 +3246,7 @@
     const act = document.activeElement;
     if (!force && act && card.contains(act) && /INPUT|SELECT/.test(act.tagName)) { nwPending = true; return; }
     nwPending = false;
-    const { E, snap, fx, re, loans, residenceData, virtualLoans, homeDeposit, bonds, acctMap, pen, actual, rows, splits, check, principal, properties, residenceAlloc } = nwBuildModel(points);
+    const { E, snap, fx, re, loans, residenceData, virtualLoans, homeDeposit, bonds, acctMap, pen, actual, rows, splits, check, principal, properties, residenceAlloc, reconciliation, residenceAssets } = nwBuildModel(points);
     const max = Math.max(actual.ok ? Math.abs(actual.netWorth) : 0, actual.ok ? Math.abs(actual.financial) : 0, Math.abs(residenceAlloc.actual) + residenceAlloc.virtual, 1);
     const reTotal = properties.reduce((s, r) => s + r.value, 0);
     const depositTotal = properties.reduce((s, r) => s + r.tenantDeposit, 0);
@@ -3353,7 +3358,7 @@
         </div>
         <p class="text-[9px]">${nwUpdated(r.updated)}</p></div>`).join('');
     const loanList = loans.filter(l => !re.some(r => r.id === l.linkId)).map(loanRow).join('');
-    const bondList = bonds.map(b => `
+    const bondList = reconciliation.rows.map(b => `
       <div class="bg-[#0f172a] rounded-lg p-2 space-y-1">
         <div class="flex gap-1">
           <input class="${inCls}" value="${nwEsc(b.name)}" onchange="nwEdit('networth_bonds','${b.id}','name',this.value)">
@@ -3363,6 +3368,15 @@
           <input type="number" class="${inCls}" value="${Number(b.value) || ''}" placeholder="잔액(원)" onchange="nwEdit('networth_bonds','${b.id}','value',this.value)">
           <input type="date" class="${inCls} !w-32" value="${nwEsc(b.date)}" onchange="nwEdit('networth_bonds','${b.id}','date',this.value)">
         </div>
+        <label class="block text-sm text-[#cbd5e1]">이 금액의 원천
+          <select class="${inCls} mt-1 !text-sm" data-nw-bond="${nwEsc(b.id)}" aria-label="${nwEsc(b.name)} 원천" onchange="nwSetAssetSource(this.dataset.nwBond,this.value)">
+            <option value="pending" ${b.sourceType==='pending'?'selected':''}>확인 필요 · 잠정 합산</option>
+            <option value="external" ${b.sourceType==='external'?'selected':''}>조회 계좌 밖 별도 자산 · 합산</option>
+            ${reconciliation.options.map(o=>`<option value="included:${nwEsc(o.id)}" ${b.sourceType==='included'&&b.sourceRef===o.id?'selected':''}>이미 포함: ${nwEsc(o.label)}</option>`).join('')}
+            ${b.referenceMissing?`<option value="included:${nwEsc(b.sourceRef)}" selected>기존 연결 원천 · 현재 자료 없음</option>`:''}
+          </select>
+        </label>
+        <p class="text-xs ${b.pending?'text-amber-300':'text-[#94a3b8]'}">${!b.included?'중복 합산 제외'+(b.referenceLabel?' · '+nwEsc(b.referenceLabel):''):b.pending?'원천 확인 전 잠정 합산 · 확인 후 새 스냅샷을 기록하세요':'외부 자산으로 한 번 합산'}${b.automatic?' · 기존 이름에서 원천 확인':''}</p>
         <p class="text-[9px]">${nwUpdated(b.updated)}</p></div>`).join('');
     const acctOpts = sel => `<option value="">연결 없음</option>` + (snap?.accounts || []).map(a => {
       const lbl = a.alias || a.name || a.key;
@@ -3371,15 +3385,24 @@
     const mapRows = rows.filter(r => !r.ownAccountCash && (r.ledgerCash !== null && r.ledgerCash !== undefined || ['vr', 'mumae', 'kstock'].includes(r.id))).map(r => `
       <div class="flex items-center gap-2"><span class="text-[10px] text-[#94a3b8] w-28 flex-shrink-0">${nwEsc(r.name)}</span>
         <select class="${inCls}" ${snap ? '' : 'disabled'} onchange="nwSetMap('${r.id}',this.value)">${acctOpts(acctMap[r.id])}</select></div>`).join('');
-    const residenceRows = residenceAlloc.rows.map(r => `
-      <div class="bg-[#0f172a] rounded-lg p-2 space-y-1">
-        <label class="flex items-center gap-2 text-[11px]"><input type="checkbox" data-nw-id="${nwEsc(r.id)}" ${r.selected ? 'checked' : ''} onchange="nwSetResidence(this.dataset.nwId,'selected',this.checked)">
-          <span class="flex-1">${nwEsc(r.label)}</span><span>${nwW(r.available)}</span></label>
-        ${r.selected ? `<label class="text-[10px] text-[#94a3b8]">실거주에 쓸 금액(원)</label>
+    const residenceRows = residenceAlloc.rows.map(r => {
+      const context = (r.parentId ? residenceAssets.find(a=>a.id===r.parentId)?.label+' · ' : '')+r.label;
+      return `<div class="bg-[#0f172a] rounded-lg p-3 space-y-2 ${r.parentId?'ml-3 border-l-2 border-[#475569]':'border border-[#334155]'}">
+        <div class="flex justify-between gap-2 text-sm"><span>${nwEsc(r.label)}${r.kind==='account'?' · 전체':''}</span><span class="font-medium whitespace-nowrap">${nwW(r.available)}</span></div>
+        ${r.source||r.date?`<p class="text-xs text-[#94a3b8]">${nwEsc(r.source||'')} ${nwEsc(r.date||'')}</p>`:''}
+        ${r.detailUnavailable?`<p class="text-xs text-amber-300">${nwEsc(r.detailNote)}</p>`:''}
+        ${r.blocked?'<p class="text-xs text-[#94a3b8]">계좌 전체 선택 중 · 세부 항목을 체크하면 전체 선택이 해제됩니다.</p>':''}
+        <div class="flex gap-5 text-sm">
+          <label class="flex items-center gap-2"><input type="checkbox" aria-label="${nwEsc(context)} 실거주" data-nw-id="${nwEsc(r.id)}" ${r.selected?'checked':''} onchange="nwSetPurpose(this.dataset.nwId,'home',this.checked)">실거주</label>
+          ${r.financial?`<label class="flex items-center gap-2"><input type="checkbox" aria-label="${nwEsc(context)} 대기자금" data-nw-id="${nwEsc(r.id)}" ${r.waitingSelected?'checked':''} onchange="nwSetPurpose(this.dataset.nwId,'waiting',this.checked)">대기자금</label>`:''}
+        </div>
+        ${r.selected ? `<label class="block text-xs text-[#94a3b8]">실거주에 쓸 금액(원)</label>
           <input type="number" min="0" class="${inCls}" data-nw-id="${nwEsc(r.id)}" value="${r.amount ?? ''}" placeholder="전체" onchange="nwSetResidence(this.dataset.nwId,'amount',this.value)">
           ${r.allowCosts ? `<label class="text-[10px] text-[#94a3b8]">예상 세금·비용(원)</label><input type="number" min="0" class="${inCls}" data-nw-id="${nwEsc(r.id)}" value="${r.cost || ''}" placeholder="선택" onchange="nwSetResidence(this.dataset.nwId,'cost',this.value)">` : ''}
-          <p class="text-[10px] text-[#94a3b8]">가용 ${r.available === null ? '자료 없음' : nwW(r.usable)}</p>` : ''}
-      </div>`).join('');
+          <p class="text-xs text-[#94a3b8]">실거주 반영 ${r.available === null ? '자료 없음' : nwW(r.usable)}</p>` : ''}
+        ${r.waitingSelected?`<label class="block text-xs text-[#94a3b8]">대기자금 금액(원)</label><input type="number" min="0" class="${inCls}" data-nw-id="${nwEsc(r.id)}" value="${r.waitingRequested??''}" placeholder="실거주 사용 후 남은 전액" onchange="nwSetWaitingAmount(this.dataset.nwId,this.value)"><p class="text-xs text-[#94a3b8]">대기자금 반영 ${nwW(r.waitingAmount)} · 실거주 사용액을 뺀 잔액까지만 반영</p>`:''}
+      </div>`;
+    }).join('');
     const virtualList = virtualLoans.map(l => `
       <div class="rounded-lg p-2 border border-dashed border-amber-400 space-y-1">
         <div class="flex gap-1"><input class="${inCls}" value="${nwEsc(l.name)}" aria-label="가상 대출 이름" onchange="nwEdit('networth_virtual','${l.id}','name',this.value)">
@@ -3402,9 +3425,9 @@
           <p class="text-[9px] text-[#64748b] mt-1">부동산을 선택하면 해당 부동산 카드로 이동합니다. 연결 없는 대출은 현금에서 뺍니다.</p>
         </div>
         <div>
-          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">채권·예금 잔액 (스냅샷에 없는 것만)</p>
+          <p class="text-sm text-[#cbd5e1] font-medium mb-1.5">추가 입력 자산 · 계좌 포함 여부 확인</p>
           <div class="space-y-1.5">${bondList || '<p class="text-[10px] text-[#64748b]">직접 입력한 채권·예금 없음</p>'}</div>
-          <button onclick="nwAdd('networth_bonds',{name:'새 채권·예금',value:0,date:'${today}'})" class="mt-1.5 text-[10px] bg-[#334155] text-white px-2 py-1 rounded active:opacity-70">+ 채권·예금 추가</button>
+          <button onclick="nwAdd('networth_bonds',{name:'새 외부 자산',value:0,date:'${today}',sourceType:'external'})" class="mt-1.5 text-sm bg-[#334155] text-white px-3 py-2 rounded active:opacity-70">외부 자산 추가</button>
         </div>
         <div>
           <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">전략 ↔ 계좌 연결 (계좌 안 현금 읽기용)</p>
@@ -3422,6 +3445,8 @@
           <span class="text-[10px] text-[#94a3b8]">${snap ? nwEsc(snap.date) + ' 스냅샷' : '스냅샷 없음'} · 환율 ${fx > 0 ? fx.toLocaleString('ko-KR') : '없음'}</span>
         </div>
         ${snap && (!snap.apiUpdated || !snap.uploadDate || !snap.riaIncluded) ? '<p class="text-[10px] text-amber-400 mb-1">자료 일부 미확인 · 현재 확인된 자산 합계</p>' : ''}
+        ${reconciliation.excluded.length?`<p class="text-sm text-emerald-300 my-2">중복 입력 ${reconciliation.excluded.length}건 · ${nwW(reconciliation.excludedTotal)} 제외</p>`:''}
+        ${reconciliation.unresolved.length?`<div class="text-sm text-amber-300 my-2"><p>원천 미확인 · 현재는 잠정 합계입니다: ${reconciliation.unresolved.map(b=>nwEsc(b.name)).join(', ')}</p><button class="underline mt-1" onclick="nwInputsOpen=true;renderNetworth(true)">추가 입력의 계좌 포함 여부 확인</button></div>`:''}
         <p class="text-[10px] text-[#64748b]">총자산</p>
         <p class="text-[22px] font-bold leading-tight mb-2">${actual.ok ? nwW(actual.grossAssets) : '자료 없음'}</p>
         <p class="text-[10px] text-[#64748b]">순자산</p>
@@ -3452,6 +3477,7 @@
           <div class="bg-[#0f172a] rounded-lg p-2.5"><p class="text-[10px] text-[#94a3b8]">실거주 실제 가용자산</p><p class="font-semibold text-sm">${nwW(residenceAlloc.actual)}</p></div>
           <div class="bg-[#0f172a] rounded-lg p-2.5 border border-dashed border-amber-400"><p class="text-[10px] text-[#94a3b8]">가상 대출 (갚을 돈)</p><p class="font-semibold text-sm">${nwW(residenceAlloc.virtual)}</p></div>
         </div>
+        <div class="bg-[#0f172a] rounded-lg p-3 mt-2"><p class="text-sm text-[#94a3b8]">체크한 대기자금</p><p class="font-semibold">${nwW(residenceAlloc.waitingTotal)}</p><p class="text-xs text-[#94a3b8] mt-1">용도 배정만 집계합니다. 체크를 바꿔도 총자산은 늘어나지 않습니다.</p></div>
         <div class="bg-[#0f172a] rounded-lg p-2.5 mt-2">
           <label for="nw-financial-extra" class="text-[11px] text-[#94a3b8] font-medium">금융자산에서 추가할 실거주 금액(원)</label>
           <input id="nw-financial-extra" type="number" min="0" class="${inCls} mt-1" value="${residenceAlloc.financialRequested ?? ''}" placeholder="원" onchange="nwSetResidenceExtra(this.value)">
@@ -3459,14 +3485,14 @@
           <p class="text-[9px] text-[#64748b] mt-0.5">아래에서 이미 선택한 금융자산은 추가 가능액에서 차감합니다.</p>
           ${residenceAlloc.financialRequested > residenceAlloc.financialUsed ? '<p class="text-[10px] text-amber-400 mt-1">요청한 금액 중 확인된 잔여 금융자산까지만 반영됩니다.</p>' : ''}
         </div>
-        <button onclick="nwResidenceOpen=!nwResidenceOpen;renderNetworth(true)" class="w-full flex justify-between text-xs border border-[#334155] rounded-lg px-3 py-2 mt-2 active:opacity-70"><span>실거주 자산 선택 · 가상 대출 추가</span><span>${nwResidenceOpen ? '▲' : '▼'}</span></button>
+        <button onclick="nwResidenceOpen=!nwResidenceOpen;renderNetworth(true)" class="w-full flex justify-between text-sm border border-[#334155] rounded-lg px-3 py-2 mt-2 active:opacity-70"><span>계좌·세부항목 체크로 용도 관리</span><span>${nwResidenceOpen ? '▲' : '▼'}</span></button>
         ${nwResidenceOpen ? `<div class="space-y-3 mt-3">
         <div>
           <label class="text-[10px] text-[#94a3b8] font-medium">지금 사는 집 보증금 (이사 때 돌려받을 돈)</label>
           <input type="number" min="0" class="${inCls} mt-1" value="${E.num(homeDeposit.value) ?? ''}" placeholder="0" onchange="nwSetHomeDeposit(this.value)">
         </div>
         <div>
-          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">실거주 할당 · 추가할 자산 선택</p>
+          <p class="text-sm text-[#cbd5e1] mb-2">실거주·대기자금을 체크하세요. 계좌 전체와 세부 항목은 함께 선택되지 않으며, 같은 돈의 용도 합계는 가용액을 넘지 않습니다.</p>
           <div class="space-y-1.5">${residenceRows}</div>
           <p class="text-[10px] text-[#94a3b8] font-medium mt-3 mb-1.5">가상 대출</p>
           <div class="space-y-1.5">${virtualList}</div>
@@ -3494,6 +3520,10 @@
     const items = nwList(key);
     const it = items.find(x => x.id === id);
     if (!it) return;
+    if (key === 'networth_bonds' && !it.sourceType) {
+      const inferred = AssetAllocation.reconcileManual(items,assetsSnapshot).rows.find(b=>b.id===id);
+      if (inferred?.automatic) { it.sourceType=inferred.sourceType;it.sourceRef=inferred.sourceRef; }
+    }
     if (['tenantDeposit', 'saleCost', 'balance'].includes(field) || (key === 'networth_virtual' && field === 'value')) {
       const amount = value.trim() === '' ? 0 : Number(value);
       if (!Number.isFinite(amount) || amount < 0) {
@@ -3537,6 +3567,7 @@
     nwSet('networth_residence_alloc', data);
   }
   function nwSetResidence(id, field, value) {
+    if (field === 'selected') { nwSetPurpose(id,'home',value); return; }
     const data = nwGet('networth_residence_alloc', { map: {} });
     data.map = data.map || {};
     if (field !== 'selected') {
@@ -3546,6 +3577,27 @@
     data.map[id] = { ...data.map[id], [field]: value };
     data.updated = Date.now();
     nwSet('networth_residence_alloc', data);
+  }
+  function nwSetPurpose(id,purpose,selected) {
+    const model=nwBuildModel(),data=nwGet('networth_residence_alloc',{map:{}});
+    const next=AssetAllocation.select(model.residenceAssets,data.map||{},data.waiting||{},id,purpose,selected);
+    data.map=next.home;data.waiting=next.waiting;data.updated=Date.now();
+    nwSet('networth_residence_alloc',data);
+  }
+  function nwSetWaitingAmount(id,value) {
+    const amount=value.trim()===''?null:Number(value);
+    if(amount!==null&&(!Number.isFinite(amount)||amount<0)){showToast('0 이상의 금액을 입력하세요','error');renderNetworth(true);return;}
+    const data=nwGet('networth_residence_alloc',{map:{}});data.waiting=data.waiting||{};
+    data.waiting[id]={...data.waiting[id],amount};data.updated=Date.now();nwSet('networth_residence_alloc',data);
+  }
+  function nwSetAssetSource(id,value) {
+    const items=nwList('networth_bonds'),item=items.find(b=>b.id===id);if(!item)return;
+    if(value.startsWith('included:')){
+      const ref=value.slice(9),options=AssetAllocation.sourceOptions(assetsSnapshot);
+      if(!options.some(o=>o.id===ref)){showToast('현재 자료에서 연결할 원천을 찾을 수 없습니다','error');renderNetworth(true);return;}
+      item.sourceType='included';item.sourceRef=ref;
+    }else if(['pending','external'].includes(value)){item.sourceType=value;delete item.sourceRef;}else return;
+    item.updated=Date.now();nwSet('networth_bonds',{items});
   }
   function nwSetMap(id, acctKey) {
     const m = nwGet('networth_acct_map', { map: {} });
