@@ -148,6 +148,12 @@
       svg+=`<path d="M${L} ${yy}H${W-R}" stroke="#334155"/><text x="${L-8}" y="${yy+4}" text-anchor="end" fill="#94a3b8" font-size="16">${fmt(val)}</text>`;
       if(dual)svg+=`<text x="${W-R+8}" y="${yy+4}" fill="#7dd3fc" font-size="16">${fmt(right.low+(right.high-right.low)*i/3)}</text>`;
     }
+    // 0 기준선: 축 범위는 항상 0을 포함한다. 이중축이면 USD 축의 0선도 따로 그린다.
+    const gridYs=[0,1,2,3].map(i=>left.y(left.low+(left.high-left.low)*i/3));
+    const zeroY=left.y(0);
+    svg+=`<path class="trend-zero-line" d="M${L} ${zeroY}H${W-R}" stroke="#cbd5e1" stroke-width="1.4"/>`;
+    if(gridYs.every(g=>Math.abs(g-zeroY)>12))svg+=`<text x="${L-8}" y="${zeroY+4}" text-anchor="end" fill="#cbd5e1" font-size="16">0</text>`;
+    if(dual&&Math.abs(right.y(0)-zeroY)>1)svg+=`<path class="trend-zero-line" d="M${L} ${right.y(0)}H${W-R}" stroke="#7dd3fc" stroke-width="1.4" stroke-dasharray="3 3"/>`;
     const markers=new Map();
     for(const e of events){const t=Date.parse(e.date+'T00:00:00Z');if(t<minX||t>maxX)continue;const kind=e.note?.includes('매수')?'매수':e.amount>0?'입금':'출금',key=e.date+kind;const prior=markers.get(key);markers.set(key,{...e,kind,amount:(prior?.amount||0)+e.amount});}
     let markerIndex=0;
@@ -159,7 +165,9 @@
       const unit=s.currency||currency,y=dual&&unit==='USD'?right.y:left.y;
       let prev=null;
       for(const p of rows){const v=p[s.key];if(!Number.isFinite(v)){prev=null;continue;}
-        if(prev && !(dual && (prev.quality==='estimated' || p.quality==='estimated'))) svg+=`<path class="trend-series-line" d="M${x(prev.date)} ${y(prev[s.key])}L${x(p.date)} ${y(v)}" fill="none" stroke="${s.color}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+        // 이중축(총자산) 차트의 추정 구간은 점선으로 잇는다.
+        const dashed=dual && (prev?.quality==='estimated' || p.quality==='estimated');
+        if(prev) svg+=`<path class="trend-series-line" d="M${x(prev.date)} ${y(prev[s.key])}L${x(p.date)} ${y(v)}" fill="none" stroke="${s.color}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"${dashed?' stroke-dasharray="6 5"':''}/>`;
         svg+=`<circle cx="${x(p.date)}" cy="${y(v)}" r="2" fill="${s.color}"><title>${esc(p.date)} · ${esc(s.name)} ${rate?v.toFixed(2)+'%':money(v,unit)}${p.rate&&p.fxSource?' · '+esc(p.fxSource)+' '+p.rate:''}${p.partial?' · 일부 전략 합산':''}${p.included?' · '+esc(p.included.map(id=>E.STRATEGIES.find(s=>s.id===id).name).join(', ')):''}${p.quality==='estimated'?' · 추정':''}${p.note?' · '+esc(p.note):''}</title></circle>`;prev=p;
       }
     }
@@ -204,7 +212,7 @@
   const section=document.createElement('div');section.id='tab-trends';section.className='tab-content hidden space-y-3';
   section.innerHTML=`<div class="trend-card"><h2>전략추이</h2><p>배정 시드 대비 전략이 만든 수익을 기록합니다. 미사용 시드의 외부 운용 수익은 포함하지 않습니다.</p><div class="trend-actions"><button id="trend-load">최신 자료 불러오기</button><button id="trend-save">현재 관측값 기록</button><button id="trend-export">이력 내보내기</button></div><p id="trend-status" role="status" aria-live="polite">전략추이 탭을 열면 이력을 불러옵니다</p><details><summary>기록 전 미리보기</summary><p id="trend-price-note"></p><label class="trend-check"><input type="checkbox" id="trend-include-kr"> 퇴직연금의 보유·가격과 국내주식 입력값도 확인했습니다</label><div id="trend-preview"></div><p>하드 시드 = 누적 매수금. 매도해도 시드는 유지됩니다. 비용이 원장에 없는 전략은 비용 미반영 손익입니다.</p></details></div>
   <div class="trend-card"><h3>전략별 성과</h3><div class="trend-actions"><select id="trend-strategy" aria-label="전략">${E.STRATEGIES.map(s=>`<option value="${s.id}">${s.name}</option>`).join('')}</select><select id="trend-period" aria-label="조회 기간"><option value="0">전체 기간</option><option value="3">최근 3개월</option><option value="6">최근 6개월</option><option value="12">최근 1년</option></select></div><div id="trend-money-chart"></div><div id="trend-rate-chart"></div><p>기록된 값을 선으로 연결합니다. 기록 사이의 선은 추세를 보여주며, 추정 여부는 기록표에서 확인할 수 있습니다.</p><h3>시드 변경</h3><ul id="trend-events"></ul></div>
-  <div class="trend-card"><h3>총자산 추이</h3><div id="trend-total-chart"></div><p>왼쪽 KRW, 오른쪽 USD. 각 기록일에 저장된 환율 또는 해당 날짜의 공표 환율로 환산합니다. 환율이 비어 있는 날은 총합에 공백으로 표시합니다.</p></div>
+  <div class="trend-card"><h3>총자산 추이</h3><div id="trend-total-chart"></div><p>왼쪽 KRW, 오른쪽 USD. 점선 구간은 추정 기록이 포함된 구간입니다. 각 기록일에 저장된 환율 또는 해당 날짜의 공표 환율로 환산합니다. 환율이 비어 있는 날은 총합에 공백으로 표시합니다.</p></div>
   <details class="trend-card"><summary>달러·원화 전략 합산</summary><p>각 합산 기준일 이전의 전략별 최신 기록을 모아 합산합니다. 당일 기록이 없으면 이전 값을 유지하므로 모든 전략을 같은 날 평가한 금액은 아닙니다. 사용한 기록의 날짜와 경과일은 아래 표에서 확인할 수 있습니다. 첫 기록 이전 전략과 기록이 없는 전략은 제외하며 별도로 표시합니다.</p><div id="trend-aggregate-USD"></div><div id="trend-aggregate-KRW"></div></details>
   <details class="trend-card"><summary>시드 증감 기록</summary><p>증가분은 양수, 감소분은 음수로 입력합니다. 무매는 최초 시드 고정, VR은 VR 대시보드 입출금 이력을 사용합니다.</p><form id="trend-seed-form"><select id="trend-seed-strategy" aria-label="시드 변경 전략">${E.STRATEGIES.filter(s=>!['moomae','vr'].includes(s.id)).map(s=>`<option value="${s.id}">${s.name}</option>`).join('')}</select><input type="date" id="trend-seed-date" required aria-label="적용일"><input type="number" step="0.01" id="trend-seed-amount" required placeholder="시드 증감액 (+/−)" aria-label="시드 증감액"><input id="trend-seed-note" maxlength="200" placeholder="변경 사유" aria-label="변경 사유"><button type="submit">시드 변경 저장</button></form></details>
   <details class="trend-card"><summary>선택 전략 기록표 · 최근 100개</summary><div class="trend-table-wrap"><table class="trend-table"><thead><tr><th>기준일</th><th>시드</th><th>누적 수익</th><th>수익률</th></tr></thead><tbody id="trend-records"></tbody></table></div></details>`;
