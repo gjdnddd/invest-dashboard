@@ -3040,7 +3040,7 @@
     const accountKeys = new Set(accounts.map(a => a.key));
     const choices = new Set(m.residenceAlloc.rows.map(r => r.id));
     const seeds = Object.fromEntries(Object.entries(seedLedgerData()).map(([id, row]) => [id, { initial:m.E.num(row.initial), added:m.E.num(row.added), seed:m.E.num(row.seed) }]));
-    for (const id of ['vr','mumae']) seeds[id] = { ...seeds[id], seed:nwExternalSeed(id).value };
+    for (const id of ['vr','mumae']) seeds[id] = { ...seeds[id], seed:m.rows.find(row => row.id === id)?.seed ?? null };
     return {
       date, recordedAt, totalAssets:m.actual.grossAssets, netWorth:m.actual.netWorth, financial:m.actual.financial,
       categories: { residence:m.actual.residence, invest:m.actual.invest, cash:m.actual.cash },
@@ -3156,9 +3156,9 @@
     finally { nwHistoryBusy = false; if (recordButton) recordButton.disabled = false; renderNetworth(); }
   }
   function nwRecordHistory() {
-    const record = nwBuildHistoryRecord();
-    if (!record) { showToast('총자산 계산에 필요한 자료가 없습니다.', 'error'); return; }
     return nwRunHistory(async () => {
+      const record = nwBuildHistoryRecord();
+      if (!record) { showToast('총자산 계산에 필요한 자료가 없습니다.', 'error'); return; }
       await nwReadLatestHistory();
       const state = nwReadHistoryState();
       if (state.records.some(r => r.date === record.date) && !confirm(record.date + ' 스냅샷이 이미 있습니다. 덮어쓸까요?')) return;
