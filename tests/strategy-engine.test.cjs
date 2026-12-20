@@ -19,6 +19,34 @@ test('moomae reinvestment counted once, fixed initial seed, inactive balances re
   const [p]=E.build({date:'2026-11-27',moomae:{initial_totalSeed:99000,totalSeed:107879.06,portfolios:[{ended:true,acc_profit:8879.06},{symbol:'TQQQ',hold_qty:10,avg_price:50,seed:1000}]},prices:{TQQQ:55}});
   assert.ok(Math.abs(p.profit-8929.06)<1e-5);assert.equal(p.seed,99000);
 });
+test('mmNoti split principal replaces the fixed comparison without counting cycle profit twice', () => {
+  const moomae = {
+    initial_totalSeed: 101000, totalSeed: 109402.75,
+    seed_flow: { initial_manual: 86000, initial_kis: 15000, deposits: [] },
+    portfolios: [{ ended: true, acc_profit: 8879.06 }, { symbol: 'SOXL', hold_qty: 10, avg_price: 20, seed: 500 }]
+  };
+  const [p] = E.build({ date: '2026-12-19', moomae, prices: { SOXL: 22 } });
+  assert.equal(p.seed, 101000);
+  assert.equal(p.assets, 109422.75);
+  assert.equal(p.profit, 8422.75);
+  assert.equal(E.moomaeValuation(null, moomae, '2026-12-19').assets, null);
+});
+test('the separately stored KIS holding is marked to market once', () => {
+  const moomae = { initial_totalSeed: 101000, totalSeed: 101000,
+    seed_flow: { wash_snapshot: { date: '2026-12-15', kis: {
+      symbol: 'SOXL', qty: 4, avg: 20, now_qty: 3, now_avg: 21, now_date: '2026-12-17'
+    } } }, portfolios: [{ symbol: 'SOXL', hold_qty: 2, avg_price: 20 }] };
+  const p = E.moomaeValuation(null, moomae, '2026-12-19', { SOXL: 25 });
+  assert.deepEqual([p.equity, p.cash, p.assets, p.kisAsOf], [125, 100897, 101022, '2026-12-17']);
+  assert.equal(E.moomaeValuation(null, moomae, '2026-12-16', { SOXL: 25 }).equity, 150);
+});
+test('separately dated mmNoti deposits change the seed and cash once', () => {
+  const moomae = { initial_totalSeed: 101000, totalSeed: 104000,
+    seed_flow: { deposits: [{ date: '2026-12-20', amount: 2000 }] }, portfolios: [] };
+  const before = E.moomaeValuation(null, moomae, '2026-12-19');
+  const after = E.moomaeValuation(null, moomae, '2026-12-20');
+  assert.deepEqual([before.seed, before.cash, after.seed, after.cash], [101000, 102000, 103000, 104000]);
+});
 test('legacy moomae files without initial_totalSeed use the confirmed fixed 99000 seed',()=>{
   const [p]=E.build({date:'2026-04-28',moomae:{totalSeed:99000,portfolios:[{symbol:'SOXL',hold_qty:10,avg_price:100}]},prices:{SOXL:110}});
   assert.equal(p.seed,99000);assert.equal(p.profit,100);

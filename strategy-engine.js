@@ -142,6 +142,51 @@
     const cash = pool === null ? null : pool - future;
     return { seed, equity, cash, assets: equity === null || cash === null ? null : equity + cash };
   }
+  function moomaeEvents(moomae) {
+    return array(moomae?.seed_flow?.deposits).flatMap((event, index) => {
+      const amount = num(event.amount);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(event.date) || amount === null || !amount) return [];
+      return [{ id: `moomae-deposit-${event.date}-${index}`, strategy: 'moomae', date: event.date, amount,
+        source: '무매 Gist 입출금 이력' }];
+    });
+  }
+  function moomaeValuation(invest, moomae, date, prices = {}) {
+    const manual = num(moomae?.seed_flow?.initial_manual);
+    const kis = num(moomae?.seed_flow?.initial_kis);
+    const initial = manual !== null && kis !== null ? manual + kis : num(moomae?.initial_totalSeed)
+      ?? num(invest?.seed_ledger?.mumae?.seed) ?? LEGACY_MOOMAE_SEED;
+    const events = moomaeEvents(moomae);
+    const seed = seedAt('moomae', date, initial, events);
+    const future = events.filter(event => event.date > date).reduce((sum, event) => sum + event.amount, 0);
+    const current = num(moomae?.totalSeed);
+    const portfolios = array(moomae?.portfolios).filter(item => !item.ended);
+    const snapshot = moomae?.seed_flow?.wash_snapshot;
+    const kisLot = snapshot?.kis;
+    let kisAsOf = null;
+    if (kisLot) {
+      const latest = /^\d{4}-\d{2}-\d{2}$/.test(kisLot.now_date) && kisLot.now_date <= date;
+      const earlier = /^\d{4}-\d{2}-\d{2}$/.test(snapshot.date) && snapshot.date <= date;
+      if (latest || earlier) {
+        kisAsOf = latest ? kisLot.now_date : snapshot.date;
+        portfolios.push({ symbol: kisLot.symbol, hold_qty: latest ? kisLot.now_qty : kisLot.qty,
+          avg_price: latest ? kisLot.now_avg : kisLot.avg });
+      }
+    }
+    let cost = 0, equity = 0, costKnown = !kisLot || kisAsOf !== null, marketKnown = costKnown;
+    for (const portfolio of portfolios) {
+      const quantity = num(portfolio.hold_qty);
+      if (quantity === 0) continue;
+      const average = num(portfolio.avg_price);
+      const price = num(prices[String(portfolio.symbol).toUpperCase()]);
+      if (!(quantity > 0) || !(average > 0)) costKnown = false;
+      else cost += quantity * average;
+      if (!(quantity > 0) || !(price > 0)) marketKnown = false;
+      else equity += quantity * price;
+    }
+    const cash = current === null || !costKnown ? null : current - future - cost;
+    return { initial, manual, kis, seed, cash, equity: marketKnown ? equity : null,
+      assets: cash === null || !marketKnown ? null : equity + cash, current, kisAsOf };
+  }
   function isHard(id) { return ['shard1','shard2','thard'].includes(id); }
   function hardRows(invest,id) {
     if(id==='shard1'||id==='shard2')return array(invest?.shard_history).filter(r=>Number(r.stage)===Number(id.at(-1)));
@@ -184,15 +229,13 @@
       add('vr', seed, assets === null || seed === null ? null : assets - seed, { priceDate: prices.dates?.TQQQ || date });
     }
     if (moomae) {
-      const current = num(moomae.totalSeed), initial = num(moomae.initial_totalSeed);
-      let unreal = 0, complete = current !== null && (initial === null || initial === LEGACY_MOOMAE_SEED);
-      for (const p of array(moomae.portfolios).filter(p => !p.ended)) {
-        const q = num(p.hold_qty), avg = num(p.avg_price), px = num(prices[String(p.symbol).toUpperCase()]);
-        if (q === null || avg === null || (q > 0 && !(px > 0))) complete = false;
-        else if (q > 0) unreal += q * (px - avg);
-      }
-      // totalSeed already includes reinvested cycle profits. Never add acc_profit again.
-      add('moomae', LEGACY_MOOMAE_SEED, complete ? current - LEGACY_MOOMAE_SEED + unreal : null, { note: '최초 $99,000 고정 · 재투자 이익 포함', feesKnown: false });
+      const { seed, assets, kisAsOf } = moomaeValuation(invest, moomae, date, prices);
+      add('moomae', seed, assets === null ? null : assets - seed, {
+        quality: kisAsOf && kisAsOf < date ? 'estimated' : 'observed',
+        note: kisAsOf ? `한투 보유 기준일 ${kisAsOf} · 현재시드에 반영된 실현손익 포함`
+          : '계좌 원금 및 확인된 입출금 기준 · 현재시드에 반영된 실현손익 포함',
+        feesKnown: false
+      });
     }
     if (includeManual && invest) {
       const pensionSeed = seedAt('pension', date, baseSeed(invest, 'pension', date), changes);
@@ -259,5 +302,5 @@
         quality: left.quality === 'estimated' || right.quality === 'estimated' ? 'estimated' : 'observed'};
     });
   }
-  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, LEGACY_MOOMAE_SEED, baseSeed, ledgerValuation, vrValuation, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, hardSeed, DEFAULT_SEED_LEDGER, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
+  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, LEGACY_MOOMAE_SEED, baseSeed, ledgerValuation, vrValuation, moomaeValuation, moomaeEvents, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, hardSeed, DEFAULT_SEED_LEDGER, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
 });
