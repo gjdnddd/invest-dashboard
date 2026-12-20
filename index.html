@@ -3948,6 +3948,7 @@
     }
 
     if (!document.getElementById('tab-assets').classList.contains('hidden')) renderNetworth(false, points);
+    document.dispatchEvent(new CustomEvent('strategy-current-updated', { detail: inputs }));
 
   }
 

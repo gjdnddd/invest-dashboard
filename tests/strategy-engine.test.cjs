@@ -47,6 +47,52 @@ test('separately dated mmNoti deposits change the seed and cash once', () => {
   const after = E.moomaeValuation(null, moomae, '2026-12-20');
   assert.deepEqual([before.seed, before.cash, after.seed, after.cash], [101000, 102000, 103000, 104000]);
 });
+test('Moomae realized P/L counts closed cycles once and expenses each partial sale', () => {
+  const data = { portfolios: [
+    { ended: true, acc_profit: 100, cycles: [{ end: '2026-09-15', profit: 100 }] },
+    { start_date: '2026-09-23', hold_qty: 6, avg_price: 20, trades: [
+      { date: '9/23', type: '매수', qty: 10, price: 20, fee: 5 },
+      { date: '9/24', type: '매도', qty: 4, price: 26, amount: 104, fee: 2 }
+    ] }
+  ] };
+  const result = E.moomaeRealized(data, '2026-12-20');
+  assert.equal(result.tracked, 120);
+  assert.equal(result.completed, 100);
+  assert.equal(result.partial, 20);
+  assert.deepEqual(result.history, [{ date: '2026-09-15', realized: 100 }, { date: '2026-09-24', realized: 120 }]);
+  assert.equal(result.kis.realized, null);
+  assert.equal(result.total, null);
+});
+
+test('KIS position and actual sales use their respective wash-adjusted basis', () => {
+  const data = { initial_totalSeed: 99000, totalSeed: 105000, portfolios: [
+    { ended:true, cycles:[{ end:'2026-10-10', profit:50 }] }
+  ], seed_flow: { initial_manual: 86000, initial_kis: 13000, wash_snapshot:
+    { date:'2026-12-15', kis: { symbol:'SOXL', qty:10, avg:20, now_date:'2026-12-17', now_qty:8, now_avg:24,
+      sales_complete:true, sales:[
+        { date:'2026-12-18', proceeds:58, adjusted_cost:48, fee:1 },
+        { date:'2026-12-21', proceeds:62, adjusted_cost:48, fee:1 }
+      ] } } } };
+  const marks = { SOXL: 30 }, result = E.moomaeRealized(data, '2026-12-20', marks);
+  assert.equal(result.kis.seed, 15000);
+  assert.equal(result.kis.cost, 192);
+  assert.equal(result.kis.unrealized, 48);
+  assert.equal(result.kis.realized, 9);
+  assert.equal(result.total, 59);
+  assert.equal(E.moomaeValuation(null, data, '2026-12-20', marks).seed, 101000);
+  assert.equal(E.moomaeValuation(null, data, '2026-12-16', marks).seed, 99000);
+  delete data.seed_flow.wash_snapshot.kis.sales[0].adjusted_cost;
+  assert.equal(E.moomaeRealized(data, '2026-12-20', marks).total, null);
+});
+
+test('Ambiguous trade years cannot produce a realized point', () => {
+  const { tracked, history, warnings } = E.moomaeRealized({ portfolios: [{ start_date:'2024-09-23',
+    trades:[{ date:'9/23', type:'매수', qty:1, price:10 }, { date:'9/25', type:'매도', qty:1, price:20 }] }] }, '2026-12-20');
+  assert.equal(tracked, null);
+  assert.deepEqual(history, []);
+  assert.equal(warnings, true);
+});
+
 test('legacy moomae files without initial_totalSeed use the confirmed fixed 99000 seed',()=>{
   const [p]=E.build({date:'2026-04-28',moomae:{totalSeed:99000,portfolios:[{symbol:'SOXL',hold_qty:10,avg_price:100}]},prices:{SOXL:110}});
   assert.equal(p.seed,99000);assert.equal(p.profit,100);

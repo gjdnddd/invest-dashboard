@@ -15,6 +15,7 @@
     ['thard', 'T하드', 'USD'], ['pension', '퇴직연금', 'KRW'], ['kstock', '국내주식', 'KRW']
   ].map(([id, name, currency]) => ({ id, name, currency }));
   const LEGACY_MOOMAE_SEED = 99000;
+  const KIS_MOOMAE_SEED = 15000;
   // 승인된 고정 가상 시드(2026-12-17). 최초원금·추가입금은 자료 확인 전까지 null.
   const DEFAULT_SEED_LEDGER = {
     tcore:{initial:null,added:null,seed:44171.72,washRef:44175,washNote:'02 TQQQ 526@52.77 + 03 TQQQ 550@29.85 (근사, 12/17 메리츠 평단×수량)'},
@@ -150,9 +151,118 @@
         source: '무매 Gist 입출금 이력' }];
     });
   }
+  const dateOnly = value => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const ms = Date.parse(value + 'T00:00:00Z');
+    return Number.isFinite(ms) && new Date(ms).toISOString().slice(0,10) === value ? value : null;
+  };
+
+  function moomaeTradeDate(trade, start, asOf) {
+    if (trade.usDate) return dateOnly(trade.usDate);
+    const stamp = String(trade.id || '').match(/(?:^|\|)meritz_(\d{13})$/);
+    if (stamp) return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York',
+      year: 'numeric', month: '2-digit', day: '2-digit' }).format(Number(stamp[1]));
+    const full = dateOnly(trade.date);
+    if (full) return full;
+    const parts = String(trade.date || '').match(/^(\d{1,2})\/(\d{1,2})$/);
+    if (!start || !parts) return null;
+    const suffix = parts.slice(1).map(p => p.padStart(2, '0')).join('-');
+    const years = [start.slice(0, 4), asOf.slice(0, 4)];
+    if (Number(years[1]) - Number(years[0]) > 1) return null;
+    const candidates = [...new Set(years)].map(year => dateOnly(year + '-' + suffix)).filter(d => d && d >= start && d <= asOf);
+    return candidates.length === 1 ? candidates[0] : null;
+  }
+
+  function kisMoomaePosition(moomae, date, prices) {
+    const wash = moomae?.seed_flow?.wash_snapshot, lot = wash?.kis;
+    const after = dateOnly(lot?.now_date);
+    const before = dateOnly(wash?.date);
+    const postWash = after && after <= date;
+    const asOf = postWash ? after : before && before <= date ? before : null;
+    const quantity = asOf ? num(postWash ? lot.now_qty : lot.qty) : null;
+    const average = asOf ? num(postWash ? lot.now_avg : lot.avg) : null;
+    const price = num(prices[String(lot?.symbol).toUpperCase()]);
+    const cost = quantity === 0 ? 0 : quantity > 0 && average > 0 ? quantity * average : null;
+    const equity = quantity === 0 ? 0 : quantity > 0 && price > 0 ? quantity * price : null;
+    return { seed: KIS_MOOMAE_SEED, asOf, postWash: Boolean(postWash), quantity, average, cost, equity,
+      unrealized: cost === null || equity === null ? null : equity - cost };
+  }
+
+  // mmNoti keeps closed-cycle profit and the open cycle's fills separately.
+  function moomaeRealized(moomae, asOf, prices = {}) {
+    const posted = new Map(), portfolios = array(moomae?.portfolios);
+    let warnings = !portfolios.length;
+    let completed = null, partial = null;
+    const add = (date, profit) => posted.set(date, (posted.get(date) || 0) + profit);
+
+    for (const portfolio of portfolios) {
+      const closed = array(portfolio.cycles);
+      let closedSum = 0;
+      for (const cycle of closed) {
+        const date = dateOnly(cycle.end), profit = num(cycle.profit);
+        if (!date || profit === null) { warnings = true; continue; }
+        closedSum += profit;
+        if (date > asOf) continue;
+        completed = (completed ?? 0) + profit;
+        add(date, profit);
+      }
+      const recorded = num(portfolio.acc_profit);
+      if (recorded !== null && Math.abs(recorded - closedSum) > 0.01) warnings = true;
+      if (portfolio.ended) continue;
+
+      const trades = array(portfolio.trades)
+        .map((trade, index) => ({ trade, index, date: moomaeTradeDate(trade, dateOnly(portfolio.start_date), asOf) }));
+      // Unknown sequence means a sale's attributable buy basis cannot be established.
+      if (trades.some(row => !row.date)) { warnings = true; continue; }
+      const applicable = trades.filter(row => row.date <= asOf).sort((a,b) => a.date.localeCompare(b.date) || a.index-b.index);
+      let held = 0, basis = 0, buyFees = 0, previous = null;
+      for (const { trade, date } of applicable) {
+        const quantity = num(trade.qty), price = num(trade.price), fee = Math.max(0, num(trade.fee) ?? 0);
+        if (!Number.isInteger(quantity) || quantity <= 0 || !(price > 0)) { warnings = true; break; }
+        if (previous?.date === date && previous.type !== trade.type) warnings = true;
+        previous = { date, type: trade.type };
+        if (trade.type === '매수') {
+          held += quantity; basis += quantity * price; buyFees += fee;
+          continue;
+        }
+        const proceeds = trade.amount == null ? price * quantity : num(trade.amount);
+        if (trade.type !== '매도' || quantity > held || !(basis > 0) || !(proceeds > 0)) { warnings = true; break; }
+        const cost = basis * quantity / held, fees = buyFees * quantity / held;
+        const profit = proceeds - cost - fees - fee;
+        partial = (partial ?? 0) + profit;
+        add(date, profit);
+        held -= quantity; basis -= cost; buyFees -= fees;
+      }
+      const currentQuantity = num(portfolio.hold_qty), currentAverage = num(portfolio.avg_price);
+      if (applicable.length && applicable.length === trades.length && (held !== currentQuantity || (held && Math.abs(basis / held - currentAverage) > 0.000001)))
+        warnings = true;
+    }
+    let running = 0;
+    const history = [...posted].sort(([a], [b]) => a.localeCompare(b)).map(([date, profit]) =>
+      ({ date, realized: round(running += profit) }));
+    const tracked = history.at(-1)?.realized ?? null;
+
+    const position = kisMoomaePosition(moomae, asOf, prices);
+    const ledger = moomae?.seed_flow?.wash_snapshot?.kis;
+    // KIS realized P/L requires the broker's adjusted basis for the sold lot.
+    let kisRealized = null;
+    let kisComplete = ledger?.sales_complete === true && Array.isArray(ledger.sales);
+    for (const sale of array(ledger?.sales)) {
+      const date = dateOnly(sale.date), proceeds = num(sale.proceeds), basis = num(sale.adjusted_cost), fee = num(sale.fee);
+      if (date && date > asOf) continue;
+      if (!date || !(proceeds > 0) || basis === null || basis < 0 || fee === null || fee < 0) { kisComplete = false; continue; }
+      kisRealized = (kisRealized ?? 0) + proceeds - basis - fee;
+    }
+    if (kisComplete && kisRealized === null) kisRealized = 0;
+    return { completed: round(completed), partial: round(partial), tracked, warnings, history,
+      kis: { ...position, realized: round(kisRealized), realizedComplete: kisComplete },
+      total: tracked !== null && !warnings && kisComplete ? round(tracked + kisRealized) : null };
+  }
+
   function moomaeValuation(invest, moomae, date, prices = {}) {
     const manual = num(moomae?.seed_flow?.initial_manual);
-    const kis = num(moomae?.seed_flow?.initial_kis);
+    const kisPosition = kisMoomaePosition(moomae, date, prices);
+    const kis = kisPosition.postWash ? kisPosition.seed : num(moomae?.seed_flow?.initial_kis);
     const initial = manual !== null && kis !== null ? manual + kis : num(moomae?.initial_totalSeed)
       ?? num(invest?.seed_ledger?.mumae?.seed) ?? LEGACY_MOOMAE_SEED;
     const events = moomaeEvents(moomae);
@@ -160,18 +270,9 @@
     const future = events.filter(event => event.date > date).reduce((sum, event) => sum + event.amount, 0);
     const current = num(moomae?.totalSeed);
     const portfolios = array(moomae?.portfolios).filter(item => !item.ended);
-    const snapshot = moomae?.seed_flow?.wash_snapshot;
-    const kisLot = snapshot?.kis;
-    let kisAsOf = null;
-    if (kisLot) {
-      const latest = /^\d{4}-\d{2}-\d{2}$/.test(kisLot.now_date) && kisLot.now_date <= date;
-      const earlier = /^\d{4}-\d{2}-\d{2}$/.test(snapshot.date) && snapshot.date <= date;
-      if (latest || earlier) {
-        kisAsOf = latest ? kisLot.now_date : snapshot.date;
-        portfolios.push({ symbol: kisLot.symbol, hold_qty: latest ? kisLot.now_qty : kisLot.qty,
-          avg_price: latest ? kisLot.now_avg : kisLot.avg });
-      }
-    }
+    const kisLot = moomae?.seed_flow?.wash_snapshot?.kis;
+    const kisAsOf = kisPosition.asOf;
+    if (kisAsOf) portfolios.push({ symbol: kisLot.symbol, hold_qty: kisPosition.quantity, avg_price: kisPosition.average });
     let cost = 0, equity = 0, costKnown = !kisLot || kisAsOf !== null, marketKnown = costKnown;
     for (const portfolio of portfolios) {
       const quantity = num(portfolio.hold_qty);
@@ -309,5 +410,5 @@
         quality: left.quality === 'estimated' || right.quality === 'estimated' ? 'estimated' : 'observed'};
     });
   }
-  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, LEGACY_MOOMAE_SEED, baseSeed, ledgerValuation, vrValuation, moomaeValuation, moomaeEvents, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, hardSeed, DEFAULT_SEED_LEDGER, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
+  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, LEGACY_MOOMAE_SEED, baseSeed, ledgerValuation, vrValuation, moomaeValuation, moomaeRealized, moomaeEvents, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, hardSeed, DEFAULT_SEED_LEDGER, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
 });
