@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const E=require('../strategy-engine.js'),source=fs.readFileSync(require.resolve('../strategy-trends.js'),'utf8');
-const chartCode=source.slice(source.indexOf('  function chart('),source.indexOf('  function render()'));
+const chartCode=source.slice(source.indexOf('  function chart('),source.indexOf('  function renderMoomaeRealized('));
 const context={E,esc:s=>String(s??''),money:(n)=>'$'+n};vm.createContext(context);vm.runInContext(chartCode,context);
 test('estimated and sparse records are joined by visible lines',()=>{
   const rows=[E.point('vr','2026-03-16',100,10,{quality:'estimated',sparse:true}),E.point('vr','2026-11-25',100,20,{quality:'estimated',sparse:true})];
@@ -32,4 +32,10 @@ test('every chart draws a zero baseline, including the USD axis of combined char
   assert.equal((aligned.match(/class="trend-zero-line"/g)||[]).length,1);
   const split=context.chart([{date:'2026-11-01',usd:-50,total:140000},{date:'2026-11-08',usd:120,total:166000}],series,'KRW');
   assert.equal((split.match(/class="trend-zero-line"/g)||[]).length,2);
+});
+
+test('realized gains stay flat between trades and step on the sale date', () => {
+  const html = context.chart([{date:'2026-11-01',realized:10},{date:'2026-11-05',realized:20}],
+    [{key:'realized',name:'실현손익',color:'#fbbf24',step:true}],'USD');
+  assert.match(html,/class="trend-series-line" d="M[^"]+H[^"]+V[^"]+"/);
 });

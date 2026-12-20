@@ -19,6 +19,80 @@ test('moomae reinvestment counted once, fixed initial seed, inactive balances re
   const [p]=E.build({date:'2026-11-27',moomae:{initial_totalSeed:99000,totalSeed:107879.06,portfolios:[{ended:true,acc_profit:8879.06},{symbol:'TQQQ',hold_qty:10,avg_price:50,seed:1000}]},prices:{TQQQ:55}});
   assert.ok(Math.abs(p.profit-8929.06)<1e-5);assert.equal(p.seed,99000);
 });
+test('mmNoti split principal replaces the fixed comparison without counting cycle profit twice', () => {
+  const moomae = {
+    initial_totalSeed: 101000, totalSeed: 109402.75,
+    seed_flow: { initial_manual: 86000, initial_kis: 15000, deposits: [] },
+    portfolios: [{ ended: true, acc_profit: 8879.06 }, { symbol: 'SOXL', hold_qty: 10, avg_price: 20, seed: 500 }]
+  };
+  const [p] = E.build({ date: '2026-12-19', moomae, prices: { SOXL: 22 } });
+  assert.equal(p.seed, 101000);
+  assert.equal(p.assets, 109422.75);
+  assert.equal(p.profit, 8422.75);
+  assert.equal(E.moomaeValuation(null, moomae, '2026-12-19').assets, null);
+});
+test('the separately stored KIS holding is marked to market once', () => {
+  const moomae = { initial_totalSeed: 101000, totalSeed: 101000,
+    seed_flow: { wash_snapshot: { date: '2026-12-15', kis: {
+      symbol: 'SOXL', qty: 4, avg: 20, now_qty: 3, now_avg: 21, now_date: '2026-12-17'
+    } } }, portfolios: [{ symbol: 'SOXL', hold_qty: 2, avg_price: 20 }] };
+  const p = E.moomaeValuation(null, moomae, '2026-12-19', { SOXL: 25 });
+  assert.deepEqual([p.equity, p.cash, p.assets, p.kisAsOf], [125, 100897, 101022, '2026-12-17']);
+  assert.equal(E.moomaeValuation(null, moomae, '2026-12-16', { SOXL: 25 }).equity, 150);
+});
+test('separately dated mmNoti deposits change the seed and cash once', () => {
+  const moomae = { initial_totalSeed: 101000, totalSeed: 104000,
+    seed_flow: { deposits: [{ date: '2026-12-20', amount: 2000 }] }, portfolios: [] };
+  const before = E.moomaeValuation(null, moomae, '2026-12-19');
+  const after = E.moomaeValuation(null, moomae, '2026-12-20');
+  assert.deepEqual([before.seed, before.cash, after.seed, after.cash], [101000, 102000, 103000, 104000]);
+});
+test('Moomae realized P/L counts closed cycles once and expenses each partial sale', () => {
+  const data = { portfolios: [
+    { ended: true, acc_profit: 100, cycles: [{ end: '2026-09-15', profit: 100 }] },
+    { start_date: '2026-09-23', hold_qty: 6, avg_price: 20, trades: [
+      { date: '9/23', type: '매수', qty: 10, price: 20, fee: 5 },
+      { date: '9/24', type: '매도', qty: 4, price: 26, amount: 104, fee: 2 }
+    ] }
+  ] };
+  const result = E.moomaeRealized(data, '2026-12-20');
+  assert.equal(result.tracked, 120);
+  assert.equal(result.completed, 100);
+  assert.equal(result.partial, 20);
+  assert.deepEqual(result.history, [{ date: '2026-09-15', realized: 100 }, { date: '2026-09-24', realized: 120 }]);
+  assert.equal(result.kis.realized, null);
+  assert.equal(result.total, null);
+});
+
+test('KIS position and actual sales use their respective wash-adjusted basis', () => {
+  const data = { initial_totalSeed: 99000, totalSeed: 105000, portfolios: [
+    { ended:true, cycles:[{ end:'2026-10-10', profit:50 }] }
+  ], seed_flow: { initial_manual: 86000, initial_kis: 13000, wash_snapshot:
+    { date:'2026-12-15', kis: { symbol:'SOXL', qty:10, avg:20, now_date:'2026-12-17', now_qty:8, now_avg:24,
+      sales_complete:true, sales:[
+        { date:'2026-12-18', proceeds:58, adjusted_cost:48, fee:1 },
+        { date:'2026-12-21', proceeds:62, adjusted_cost:48, fee:1 }
+      ] } } } };
+  const marks = { SOXL: 30 }, result = E.moomaeRealized(data, '2026-12-20', marks);
+  assert.equal(result.kis.seed, 15000);
+  assert.equal(result.kis.cost, 192);
+  assert.equal(result.kis.unrealized, 48);
+  assert.equal(result.kis.realized, 9);
+  assert.equal(result.total, 59);
+  assert.equal(E.moomaeValuation(null, data, '2026-12-20', marks).seed, 101000);
+  assert.equal(E.moomaeValuation(null, data, '2026-12-16', marks).seed, 99000);
+  delete data.seed_flow.wash_snapshot.kis.sales[0].adjusted_cost;
+  assert.equal(E.moomaeRealized(data, '2026-12-20', marks).total, null);
+});
+
+test('Ambiguous trade years cannot produce a realized point', () => {
+  const { tracked, history, warnings } = E.moomaeRealized({ portfolios: [{ start_date:'2024-09-23',
+    trades:[{ date:'9/23', type:'매수', qty:1, price:10 }, { date:'9/25', type:'매도', qty:1, price:20 }] }] }, '2026-12-20');
+  assert.equal(tracked, null);
+  assert.deepEqual(history, []);
+  assert.equal(warnings, true);
+});
+
 test('legacy moomae files without initial_totalSeed use the confirmed fixed 99000 seed',()=>{
   const [p]=E.build({date:'2026-04-28',moomae:{totalSeed:99000,portfolios:[{symbol:'SOXL',hold_qty:10,avg_price:100}]},prices:{SOXL:110}});
   assert.equal(p.seed,99000);assert.equal(p.profit,100);
@@ -50,10 +124,49 @@ test('S hard stages keep independent purchase seeds, returns, and buy events',()
 test('S hard stage cannot be guessed for unlabelled trades',()=>{
   assert.throws(()=>E.build({date:'2026-11-25',invest:{shard_history:[{date:'2026-11-15',type:'buy',shares:1,price:10}]},prices:{SOXL:12}}));
 });
-test('seed changes affect denominator, not trade profit or past snapshots',()=>{
-  const args={date:'2026-11-27',invest:{tcc_tcore:[{date:'2026-11-01',type:'buy',shares:10,price:10}]},prices:{TQQQ:12}};
-  const a=E.build(args)[0],b=E.build({...args,changes:[{strategy:'tcore',date:'2026-11-27',amount:44171.72}]})[0];
-  assert.equal(a.profit,b.profit);assert.equal(b.rate,Math.round(a.rate/2*1e6)/1e6);
+test('current seed and recorded cash are used for strategy profit', () => {
+  const invest = {
+    seed_ledger: { tcore: { seed: 100 }, tcycle: { seed: 200 }, scycle: { seed: 75 } },
+    tcc_tcore: [{ type: 'buy', shares: 2, price: 20 }],
+    tcc_tcycle: [{ type: 'buy', shares: 4, price: 20 }],
+    sc_history: [{ type: 'buy', shares: 3, price: 20 }],
+    tcc_cash: 60, sc_cash: 10
+  };
+  const rows = E.build({ date: '2026-11-27', invest, prices: { TQQQ: 40, SOXL: 30 },
+    changes: [{ strategy: 'tcore', date: '2026-11-27', amount: 20 }] });
+  assert.deepEqual(rows.map(({ strategy, seed, assets, profit }) => [strategy, seed, assets, profit]), [
+    ['tcore', 120, 80, -40], ['tcycle', 200, 220, 20], ['scycle', 75, 100, 25]
+  ]);
+  const vr = E.vrValuation({ vr_seed: 100, vr_shares: 0, vr_pool: 120 }, '2026-11-27');
+  assert.equal(vr.assets, 120);
+});
+test('manual KR records prefer the seed ledger and calculate profit with the effective seed', () => {
+  const invest = { seed_ledger: { pension: { seed: 100 }, kstock: { seed: 200 } },
+    pension_seeds: [{ date: '2026-11-20', amount: 999 }],
+    pension_cash: 50, pension_holdings: [{ ticker: 'A', shares: 2 }],
+    kstock_history: [{ date: '2026-11-25', eval: 180, cash: 50 }] };
+  const rows = E.build({ date: '2026-11-27', invest, prices: { pension: { A: 40 } }, includeManual: true,
+    changes: [{ strategy: 'kstock', date: '2026-11-25', amount: 10 }] });
+  assert.deepEqual(rows.map(({ seed, assets, profit }) => [seed, assets, profit]), [[100, 130, 30], [210, 230, 20]]);
+});
+test('current strategy points keep the same seed and cash as prices change', () => {
+  const inputs = {
+    date: '2026-12-19',
+    invest: { seed_ledger: { tcore: { seed: 0 } } },
+    moomae: { initial_totalSeed: 101000, totalSeed: 110000,
+      portfolios: [{ symbol: 'SOXL', hold_qty: 100, avg_price: 55 }] },
+    includeManual: true, includeEmpty: true
+  };
+  const values = price => {
+    const rows = E.build({ ...inputs, prices: { SOXL: price } });
+    const { seed, equity, cash, assets, profit, rate } = rows.find(p => p.strategy === 'moomae');
+    assert.equal(rows.find(p => p.strategy === 'tcore').seed, 0);
+    assert.equal(rows.find(p => p.strategy === 'vr').assets, null);
+    return [seed, equity, cash, assets, profit, rate];
+  };
+  assert.deepEqual(values(55), [101000, 5500, 104500, 110000, 9000, 8.910891]);
+  assert.deepEqual(values(65), [101000, 6500, 104500, 111000, 10000, 9.90099]);
+  assert.deepEqual(values(null), [101000, null, 104500, null, null, null]);
 });
 test('duplicate writes rejected; deliberate correction preserves previous value',()=>{
   const p=E.point('vr','2026-11-27',100,20),db=E.upsert(E.empty(),[p]);
