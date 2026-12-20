@@ -16,12 +16,18 @@ async function gist(id, version) {
   if (!response.ok) throw Error(`공개 Gist 조회 실패 (${response.status})`);
   return response.json();
 }
+async function readText(g, name) {
+  const f = g.files?.[name];
+  if (!f) return null;
+  if (!f.truncated) return f.content;
+  const r = await fetch(f.raw_url, { signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw Error(`${name}: ${r.status}`);
+  return r.text();
+}
 async function read(g, name) {
-  const f=g.files?.[name];if(!f)return null;
-  let text=f.content;
-  if(f.truncated){const r=await fetch(f.raw_url);if(!r.ok)throw Error(`${name}: ${r.status}`);text=await r.text();}
+  const text = await readText(g, name);
   // Legacy price files have occasionally contained non-JSON NaN values.
-  return JSON.parse(text.replace(/:\s*NaN(?=\s*[,}])/g, ':null'));
+  return text === null ? null : JSON.parse(text.replace(/:\s*NaN(?=\s*[,}])/g, ':null'));
 }
 async function quote(symbol, target) {
   const end=Date.parse(target+'T23:59:59Z')/1000,start=end-12*86400;
@@ -44,11 +50,13 @@ function lastFriday(now=new Date()) {
   return kst.toISOString().slice(0,10);
 }
 async function write(db, original) {
-  const current=await gist(E.MAIN_GIST),content=current.files?.[E.FILE]?.content||null;
+  const current=await gist(E.MAIN_GIST),content=await readText(current,E.FILE);
   if(content!==original)throw Error('동시 변경 감지: 다시 실행해 주세요');
   const text=JSON.stringify(E.validate(db),null,2);
-  const saved=github(`gists/${E.MAIN_GIST}`,'PATCH',{files:{[E.FILE]:{content:text}}});
+  let saved;
+  try { saved=github(`gists/${E.MAIN_GIST}`,'PATCH',{files:{[E.FILE]:{content:text}}}); }
+  catch { throw Error('전략 이력 Gist 쓰기 실패: 시크릿의 Gist 쓰기 권한과 소유자를 확인하세요'); }
   const verified=await read(saved,E.FILE);
   if(JSON.stringify(verified)!==JSON.stringify(db))throw Error('저장 결과 불일치');
 }
-module.exports={E,github,gist,read,prices,quote,lastFriday,write};
+module.exports={E,github,gist,readText,read,prices,quote,lastFriday,write};

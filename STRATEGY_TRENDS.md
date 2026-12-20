@@ -39,7 +39,7 @@ node scripts/record-strategies.cjs --preview-latest --out <scratch-path>/latest.
 node scripts/backfill-strategies.cjs --out <scratch-path>/candidate.json --max-pages 50
 ```
 
-자동화는 월요일 07:00 KST에 직전 금요일 또는 그 이전 미국 거래일의 비수정 종가로 달러 전략을 기록한다. `.github/workflows/strategy-history.yml`은 기본 브랜치에 반영되고 `STRATEGY_GIST_TOKEN` 시크릿이 준비되어야 작동한다. Gist 쓰기 권한을 가진 전용 토큰을 사용하며, 기존 로그인 토큰을 임의 복제하지 않는다.
+자동화는 월요일 07:00 KST에 직전 금요일 또는 그 이전 미국 거래일의 비수정 종가로 달러 전략을 기록한다. `.github/workflows/strategy-history.yml`은 기본 브랜치에 반영되고 `STRATEGY_GIST_TOKEN` 시크릿이 준비되어야 작동한다. Gist 소유 계정에서 발급한 Gist 쓰기 권한이 있는 전용 자격 증명을 사용한다. 시크릿이 없으면 자동기록은 실패로 표시된다. 시크릿 설정 후 Actions의 `Weekly strategy history`를 수동 실행하고 마지막 스냅샷 날짜를 Gist에서 확인한다. 누락된 과거 주차는 과거 복원 명령으로 후보를 만든 뒤 검토한다.
 
 ```powershell
 node scripts/record-strategies.cjs --write
@@ -56,9 +56,10 @@ node scripts/record-strategies.cjs --write
 - 국내주식 과거 원금 변경이 확인되지 않은 구간은 현재 시드를 사용한 추정으로 표시한다.
 - 퇴직연금은 당시 보유 내역이 다음 리비전까지 유지됐다고 가정한 추정이다. 국내 휴장일 등 동일 날짜 종가를 확보할 수 없는 구간은 비운다.
 
-## 배포 전 승인
+## 배포 및 복원
 
-이 작업은 로컬 기능 검증까지만 수행한다. 사용자 승인 후 기본 브랜치 반영 및 GitHub Pages 배포, 검토한 복원 후보의 Gist 반영, 전용 토큰을 이용한 주간 기록 활성화를 진행한다. 로컬 브랜치를 기본 브랜치로 합치기 전에 원격 최신 변경을 확인한다.
+기본 브랜치와 GitHub Pages 배포 상태를 확인한다. 복원 후보의 날짜·가격·원장을 검토하고, 기존 스냅샷을 보존한 상태에서 추가분만 Gist에 기록한다.
+
 ## 총자산 환율
 
 총자산은 기록일에 함께 저장한 USD/KRW를 우선 사용한다. 기존 이력은 [Federal Reserve H.10](https://www.federalreserve.gov/releases/h10/hist/dat00_ko.htm)의 해당 날짜 자료를 사용하며, 해당 날짜 환율 또는 자산 통화가 빠진 경우 총합은 공백으로 표시한다. 가장 최근 시세를 과거 구간에 소급하지 않는다.
