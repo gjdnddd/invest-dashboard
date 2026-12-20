@@ -103,6 +103,25 @@ test('manual KR records prefer the seed ledger and calculate profit with the eff
     changes: [{ strategy: 'kstock', date: '2026-11-25', amount: 10 }] });
   assert.deepEqual(rows.map(({ seed, assets, profit }) => [seed, assets, profit]), [[100, 130, 30], [210, 230, 20]]);
 });
+test('current strategy points keep the same seed and cash as prices change', () => {
+  const inputs = {
+    date: '2026-12-19',
+    invest: { seed_ledger: { tcore: { seed: 0 } } },
+    moomae: { initial_totalSeed: 101000, totalSeed: 110000,
+      portfolios: [{ symbol: 'SOXL', hold_qty: 100, avg_price: 55 }] },
+    includeManual: true, includeEmpty: true
+  };
+  const values = price => {
+    const rows = E.build({ ...inputs, prices: { SOXL: price } });
+    const { seed, equity, cash, assets, profit, rate } = rows.find(p => p.strategy === 'moomae');
+    assert.equal(rows.find(p => p.strategy === 'tcore').seed, 0);
+    assert.equal(rows.find(p => p.strategy === 'vr').assets, null);
+    return [seed, equity, cash, assets, profit, rate];
+  };
+  assert.deepEqual(values(55), [101000, 5500, 104500, 110000, 9000, 8.910891]);
+  assert.deepEqual(values(65), [101000, 6500, 104500, 111000, 10000, 9.90099]);
+  assert.deepEqual(values(null), [101000, null, 104500, null, null, null]);
+});
 test('duplicate writes rejected; deliberate correction preserves previous value',()=>{
   const p=E.point('vr','2026-11-27',100,20),db=E.upsert(E.empty(),[p]);
   assert.throws(()=>E.upsert(db,[p]));assert.equal(db.snapshots.length,1);

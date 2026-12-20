@@ -184,7 +184,7 @@
       else equity += quantity * price;
     }
     const cash = current === null || !costKnown ? null : current - future - cost;
-    return { initial, manual, kis, seed, cash, equity: marketKnown ? equity : null,
+    return { initial, manual, kis, seed, cash, equity: moomae && marketKnown ? equity : null,
       assets: cash === null || !marketKnown ? null : equity + cash, current, kisAsOf };
   }
   function isHard(id) { return ['shard1','shard2','thard'].includes(id); }
@@ -212,46 +212,53 @@
     next.hardEvents=hardEvents(invest);
     return upsert(next,points.filter(p=>!next.snapshots.some(x=>x.strategy===p.strategy&&x.date===p.date)));
   }
-  function build({ date, invest, vr, moomae, prices = {}, changes = [], recordedAt = new Date().toISOString(), includeManual = false }) {
+  function build({ date, invest, vr, moomae, prices = {}, changes = [], recordedAt = new Date().toISOString(),
+    includeManual = false, includeEmpty = false }) {
     const result = [], meta = { recordedAt, source: 'Gist 전략 원장', priceSource: prices.source || '수동 확인 가격' };
-    const add = (id, seed, profit, extra) => result.push(point(id, date, seed, profit, { ...meta, ...extra }));
+    function add(id, { seed, equity, cash, assets }, extra) {
+      const profit = seed === null || assets === null ? null : assets - seed;
+      result.push(point(id, date, seed, profit, { ...meta, equity: round(equity), cash: round(cash),
+        assets: round(assets), ...extra }));
+    }
     for (const [id, ticker] of [['tcore','TQQQ'],['tcycle','TQQQ'],['scycle','SOXL'],['shard1','SOXL'],['shard2','SOXL'],['thard','TQQQ']]) {
       if (!invest) continue;
-      const { seed, assets, trades, cash } = ledgerValuation(invest, id, date, prices[ticker], changes);
-      if (!trades && !cash && !(seed > 0 && Object.hasOwn(invest.seed_ledger || {}, id))) continue;
-      add(id, seed, assets === null || seed === null ? null : assets - seed,
-        { quality: ['scycle','tcycle'].includes(id) ? 'estimated' : 'observed',
-          note: ['scycle','tcycle'].includes(id) ? '현재 원장 기준 · 이전 사이클 실현손익 미확인' : '',
-          priceDate: prices.dates?.[ticker] || date, price:num(prices[ticker]), feesKnown: false });
+      const value = ledgerValuation(invest, id, date, prices[ticker], changes);
+      const showCurrent = includeEmpty && (!isHard(id) || value.seed > 0);
+      const hasLedgerSeed = value.seed > 0 && Object.hasOwn(invest.seed_ledger || {}, id);
+      if (!showCurrent && !hasLedgerSeed && !value.trades && !value.cash) continue;
+      add(id, value, { quality: ['scycle','tcycle'].includes(id) ? 'estimated' : 'observed',
+        note: ['scycle','tcycle'].includes(id) ? '현재 원장 기준 · 이전 사이클 실현손익 미확인' : '',
+        priceDate: prices.dates?.[ticker] || date, price:num(prices[ticker]), feesKnown: false });
     }
-    if (vr) {
-      const { seed, assets } = vrValuation(vr, date, prices.TQQQ);
-      add('vr', seed, assets === null || seed === null ? null : assets - seed, { priceDate: prices.dates?.TQQQ || date });
-    }
-    if (moomae) {
-      const { seed, assets, kisAsOf } = moomaeValuation(invest, moomae, date, prices);
-      add('moomae', seed, assets === null ? null : assets - seed, {
-        quality: kisAsOf && kisAsOf < date ? 'estimated' : 'observed',
-        note: kisAsOf ? `한투 보유 기준일 ${kisAsOf} · 현재시드에 반영된 실현손익 포함`
+    if (vr || includeEmpty) add('vr', vrValuation(vr, date, prices.TQQQ), { priceDate: prices.dates?.TQQQ || date });
+    if (moomae || includeEmpty) {
+      const value = moomaeValuation(invest, moomae, date, prices);
+      add('moomae', value, {
+        quality: value.kisAsOf && value.kisAsOf < date ? 'estimated' : 'observed',
+        note: value.kisAsOf ? `한투 보유 기준일 ${value.kisAsOf} · 현재시드에 반영된 실현손익 포함`
           : '계좌 원금 및 확인된 입출금 기준 · 현재시드에 반영된 실현손익 포함',
         feesKnown: false
       });
     }
     if (includeManual && invest) {
-      const pensionSeed = seedAt('pension', date, baseSeed(invest, 'pension', date), changes);
-      const holds = array(invest.pension_holdings);
-      let value = num(invest.pension_cash), complete = value !== null && holds.length > 0;
-      for (const h of holds) {
-        const px = num(prices.pension?.[h.ticker]);
-        if (!(px > 0)) complete = false;
-        else value += h.shares * px;
+      const seed = seedAt('pension', date, baseSeed(invest, 'pension', date), changes);
+      const cash = num(invest.pension_cash);
+      let equity = 0;
+      for (const h of array(invest.pension_holdings)) {
+        const quantity = num(h.shares), price = num(prices.pension?.[h.ticker]);
+        if (quantity === 0) continue;
+        if (!(quantity > 0) || !(price > 0)) { equity = null; break; }
+        equity += quantity * price;
       }
-      add('pension', pensionSeed, complete && pensionSeed !== null ? value - pensionSeed : null, { note: '보유·가격 기준일 수동 확인 필요' });
+      add('pension', { seed, cash, equity, assets: equity === null || cash === null ? null : equity + cash },
+        { note: '보유·가격 기준일 수동 확인 필요' });
       const latest = array(invest.kstock_history).filter(h => h.date <= date).sort((a,b) => a.date.localeCompare(b.date)).at(-1);
-      if (latest) {
-        const seed = seedAt('kstock', latest.date, baseSeed(invest, 'kstock', latest.date), changes);
-        add('kstock', seed, seed === null ? null : Number(latest.eval) + Number(latest.cash) - seed,
-          { date: latest.date, note: '국내주식 수동 입력 기준일' });
+      if (latest || includeEmpty) {
+        const asOf = latest?.date || date;
+        const seed = seedAt('kstock', asOf, baseSeed(invest, 'kstock', asOf), changes);
+        const equity = num(latest?.eval), cash = latest ? num(latest.cash ?? 0) : null;
+        add('kstock', { seed, equity, cash, assets: equity === null || cash === null ? null : equity + cash },
+          { date: asOf, note: '국내주식 수동 입력 기준일' });
       }
     }
     return result;
