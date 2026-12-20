@@ -50,10 +50,30 @@ test('S hard stages keep independent purchase seeds, returns, and buy events',()
 test('S hard stage cannot be guessed for unlabelled trades',()=>{
   assert.throws(()=>E.build({date:'2026-11-25',invest:{shard_history:[{date:'2026-11-15',type:'buy',shares:1,price:10}]},prices:{SOXL:12}}));
 });
-test('seed changes affect denominator, not trade profit or past snapshots',()=>{
-  const args={date:'2026-11-27',invest:{tcc_tcore:[{date:'2026-11-01',type:'buy',shares:10,price:10}]},prices:{TQQQ:12}};
-  const a=E.build(args)[0],b=E.build({...args,changes:[{strategy:'tcore',date:'2026-11-27',amount:44171.72}]})[0];
-  assert.equal(a.profit,b.profit);assert.equal(b.rate,Math.round(a.rate/2*1e6)/1e6);
+test('current seed and recorded cash are used for strategy profit', () => {
+  const invest = {
+    seed_ledger: { tcore: { seed: 100 }, tcycle: { seed: 200 }, scycle: { seed: 75 } },
+    tcc_tcore: [{ type: 'buy', shares: 2, price: 20 }],
+    tcc_tcycle: [{ type: 'buy', shares: 4, price: 20 }],
+    sc_history: [{ type: 'buy', shares: 3, price: 20 }],
+    tcc_cash: 60, sc_cash: 10
+  };
+  const rows = E.build({ date: '2026-11-27', invest, prices: { TQQQ: 40, SOXL: 30 },
+    changes: [{ strategy: 'tcore', date: '2026-11-27', amount: 20 }] });
+  assert.deepEqual(rows.map(({ strategy, seed, assets, profit }) => [strategy, seed, assets, profit]), [
+    ['tcore', 120, 80, -40], ['tcycle', 200, 220, 20], ['scycle', 75, 100, 25]
+  ]);
+  const vr = E.vrValuation({ vr_seed: 100, vr_shares: 0, vr_pool: 120 }, '2026-11-27');
+  assert.equal(vr.assets, 120);
+});
+test('manual KR records prefer the seed ledger and calculate profit with the effective seed', () => {
+  const invest = { seed_ledger: { pension: { seed: 100 }, kstock: { seed: 200 } },
+    pension_seeds: [{ date: '2026-11-20', amount: 999 }],
+    pension_cash: 50, pension_holdings: [{ ticker: 'A', shares: 2 }],
+    kstock_history: [{ date: '2026-11-25', eval: 180, cash: 50 }] };
+  const rows = E.build({ date: '2026-11-27', invest, prices: { pension: { A: 40 } }, includeManual: true,
+    changes: [{ strategy: 'kstock', date: '2026-11-25', amount: 10 }] });
+  assert.deepEqual(rows.map(({ seed, assets, profit }) => [seed, assets, profit]), [[100, 130, 30], [210, 230, 20]]);
 });
 test('duplicate writes rejected; deliberate correction preserves previous value',()=>{
   const p=E.point('vr','2026-11-27',100,20),db=E.upsert(E.empty(),[p]);

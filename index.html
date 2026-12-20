@@ -55,6 +55,7 @@
          전략현황 탭
     ══════════════════════════════════ -->
     <div id="tab-overview" class="tab-content space-y-3">
+      <p class="text-[10px] text-[#94a3b8]" data-invest-gist-sync></p>
 
       <!-- 시드+비중 설정 카드 -->
       <div class="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden">
@@ -81,11 +82,12 @@
         </div>
         <div id="cfg-section" class="hidden border-t border-[#334155] px-4 py-3 bg-[#0a1120]">
           <div class="mb-3">
-            <label class="text-[10px] text-[#64748b]">총 시드 ($)</label>
+            <label class="text-[10px] text-[#64748b]">목표 배분 총액 ($)</label>
             <input type="number" id="cfg-total-seed" placeholder="0" step="1000"
               class="w-full mt-1 bg-[#1e293b] border border-[#334155] rounded-lg px-2 py-1.5 text-xs text-white outline-none focus:border-blue-500">
           </div>
-          <p class="text-[10px] text-[#64748b] mb-2">전략별 비중 (숫자 입력, 비율 자동 계산)</p>
+          <p class="text-[10px] text-[#64748b] mb-2">목표 배분 비중 (숫자 입력, 비율 자동 계산)</p>
+          <p id="overview-target-allocation" class="text-[10px] text-[#94a3b8] mb-2"></p>
           <div class="grid grid-cols-2 gap-2 mb-3">
             <div>
               <label class="text-[10px] text-[#64748b]">TCC</label>
@@ -344,7 +346,7 @@
               <span class="text-[#94a3b8]" id="ov-moomae-cur-seed">--</span>
             </div>
             <div class="flex items-center justify-between text-[10px] bg-[#0f172a] rounded-lg px-3 py-1.5">
-              <span class="text-[#64748b]">할당 시드</span>
+              <span class="text-[#64748b]">시드</span>
               <span class="text-[#94a3b8]" id="ov-moomae-alloc">--</span>
               <span class="text-[#64748b]">합산 평가금</span>
               <span class="text-[#94a3b8]" id="ov-moomae-eval">--</span>
@@ -377,13 +379,13 @@
             </div>
           </div>
           <div class="mt-2 flex items-center justify-between text-[10px] bg-[#0f172a] rounded-lg px-3 py-1.5">
-            <span class="text-[#64748b]">할당 시드</span>
+            <span class="text-[#64748b]">시드</span>
             <span class="text-[#94a3b8]" id="ov-vr-alloc">--</span>
-            <span class="text-[#64748b]">달성률</span>
+            <span class="text-[#64748b]">수익률</span>
             <span class="text-[#94a3b8]" id="ov-vr-achieve">--</span>
           </div>
           <div class="mt-1 flex items-center justify-between text-[10px] bg-[#0f172a] rounded-lg px-3 py-1.5">
-            <span class="text-[#64748b]">총평가시드</span>
+            <span class="text-[#64748b]">평가액 + 예수금</span>
             <span id="ov-vr-pnl" class="font-medium text-[#94a3b8]">--</span>
           </div>
         </div>
@@ -478,6 +480,7 @@
          자산현황 탭
     ══════════════════════════════════ -->
     <div id="tab-assets" class="tab-content hidden space-y-3">
+      <p class="text-[10px] text-[#94a3b8]" data-invest-gist-sync></p>
 
       <!-- 파일 업로드 -->
       <div class="bg-[#1e293b] rounded-xl border border-[#334155] px-4 py-3">
@@ -644,7 +647,7 @@
 
       <!-- 할당 시드 -->
       <div class="bg-[#1e293b] rounded-xl border border-[#334155] px-4 py-2.5 flex items-center justify-between">
-        <span class="text-[10px] text-[#64748b]">TCC 할당 시드</span>
+        <span class="text-[10px] text-[#64748b]">TCC 시드</span>
         <span class="text-sm font-bold" id="tcc-alloc-seed">--</span>
       </div>
 
@@ -849,7 +852,7 @@
 
       <!-- 할당 시드 -->
       <div class="bg-[#1e293b] rounded-xl border border-[#334155] px-4 py-2.5 flex items-center justify-between">
-        <span class="text-[10px] text-[#64748b]">S사이클 할당 시드</span>
+        <span class="text-[10px] text-[#64748b]">S사이클 시드</span>
         <span class="text-sm font-bold" id="sc-alloc-seed">--</span>
       </div>
 
@@ -1371,10 +1374,10 @@
       const tccGrand = tcoreEval + tcycleEval + tccCashOv;
       document.getElementById('ov-tcc-grand').textContent = fmt$(tccGrand);
 
-      // TCC 수익률: 합산 / 할당시드 - 1
-      const alloc = calcAllocations();
-      if (alloc.tcc > 0) {
-        const pnl = (tccGrand / alloc.tcc - 1) * 100;
+      const coreSeed = ledgerSeed('tcore'), cycleSeed = ledgerSeed('tcycle');
+      const tccSeed = sumKnown([coreSeed, cycleSeed]);
+      if (tccSeed > 0) {
+        const pnl = (tccGrand / tccSeed - 1) * 100;
         const el = document.getElementById('ov-tcc-pnl');
         el.textContent = fmtPct(pnl);
         el.className = 'text-[15px] font-bold ' + pctCls(pnl);
@@ -1382,8 +1385,8 @@
 
       // T코어 더보기
       document.getElementById('ov-tcore-eval').textContent = fmt$(tcoreEval);
-      if (tc.costBasis > 0) {
-        const pnl = (tcoreEval / tc.costBasis - 1) * 100;
+      if (coreSeed > 0) {
+        const pnl = (tcoreEval / coreSeed - 1) * 100;
         const el = document.getElementById('ov-tcore-pnl');
         el.textContent = fmtPct(pnl);
         el.className = pctCls(pnl);
@@ -1393,9 +1396,8 @@
       document.getElementById('ov-tcycle-eval').textContent = fmt$(tcycleEval);
       const tcycleGrand = tcycleEval + tccCashOv;
       document.getElementById('ov-tcycle-grand').textContent = fmt$(tcycleGrand);
-      const tsCostBase = ts.costBasis + tccCashOv;
-      if (tsCostBase > 0) {
-        const pnl = (tcycleGrand / tsCostBase - 1) * 100;
+      if (cycleSeed > 0) {
+        const pnl = (tcycleGrand / cycleSeed - 1) * 100;
         const el = document.getElementById('ov-tcycle-pnl');
         el.textContent = fmtPct(pnl);
         el.className = pctCls(pnl);
@@ -1821,10 +1823,9 @@
       const scGrand = evalVal + scCash;
       document.getElementById('ov-sc-eval2').textContent = fmt$(evalVal);
       document.getElementById('ov-sc-grand').textContent = fmt$(scGrand);
-      // 수익률: 합산 / 할당시드 - 1
-      const scAlloc = calcAllocations().scycle;
-      if (scAlloc > 0) {
-        const pnl = (scGrand / scAlloc - 1) * 100;
+      const scSeed = ledgerSeed('scycle');
+      if (scSeed > 0) {
+        const pnl = (scGrand / scSeed - 1) * 100;
         const el = document.getElementById('ov-sc-pnl');
         el.textContent = fmtPct(pnl);
         el.className = 'text-[15px] font-bold ' + (pnl >= 0 ? 'text-green-400' : 'text-red-400');
@@ -2106,12 +2107,13 @@
     const fmtW   = v => '₩' + Math.round(v).toLocaleString('ko-KR');
     const fmtPct = v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
 
-    const totalSeed      = seeds.reduce((s, r) => s + r.amount, 0);
+    const totalSeed      = ledgerSeed('pension') ?? 0;
     const totalEval      = holdings.reduce((s, h) => s + (h.shares * (prices[h.ticker] || 0)), 0);
     const costBasisTotal = holdings.reduce((s, h) => s + h.shares * (h.avg_price || 0), 0);
     const pensionCash    = parseFloat(localStorage.getItem('pension_cash') || '0');
     const grandTotal     = totalEval + pensionCash;
-    const grandPnl       = totalSeed > 0 ? (grandTotal / totalSeed - 1) * 100 : null;
+    const havePrices     = holdings.every(h => !(h.shares > 0) || prices[h.ticker] > 0);
+    const grandPnl       = havePrices && totalSeed > 0 ? (grandTotal / totalSeed - 1) * 100 : null;
     const evalPnl        = costBasisTotal > 0 ? (totalEval / costBasisTotal - 1) * 100 : null;
     const pnl = grandPnl;
 
@@ -2872,7 +2874,7 @@
 
   // ══════════════════════════════════
   // 총자산 지도 (순자산 · 세 층 막대 · 전략 예수금 나누기)
-  // - 계산은 networth-engine.js, 전략 숫자는 이 화면의 기존 값(calcPosition, 예수금, VR·무매 Gist, 퇴직연금, 국장)을 그대로 쓴다.
+  // - 순자산은 networth-engine.js, 전략 평가와 시드는 공통 전략 엔진에서 계산한다.
   // - 부동산·대출·할당·채권예금·계좌연결은 localStorage(networth_*)에 두고 Gist invest_data.json에 동기화한다. 저장소에는 넣지 않는다.
   // ══════════════════════════════════
   const NW_KEYS   = ['seed_ledger', 'networth_realestate', 'networth_loans', 'networth_alloc', 'networth_bonds', 'networth_acct_map', 'networth_home_deposit', 'networth_residence_alloc', 'networth_virtual'];
@@ -2924,47 +2926,76 @@
     const missing = holdings.some(h => h.shares > 0 && !(prices[h.ticker] > 0));
     const evalValue = missing ? null : holdings.reduce((s, h) => s + h.shares * (prices[h.ticker] || 0), 0) + cash;
     const principal = holdings.reduce((s, h) => s + h.shares * (h.avg_price || 0), 0) + cash;
-    const seed = getPensionSeeds().reduce((s, r) => s + (r.amount || 0), 0);
-    return { evalValue, principal, cash, seed };
+    return { evalValue, principal, cash, seed: ledgerSeed('pension') };
   }
 
   function nwExternalSeed(id) {
+    if (id === 'vr') return NetworthEngine.seedChoice(null, vrGistData?.vr_seed);
     const entered = seedLedgerData()[id]?.seed;
-    if (id === 'vr') return NetworthEngine.seedChoice(entered, vrGistData?.vr_seed);
     const original = NetworthEngine.num(mumaeGistData?.initial_totalSeed);
-    return NetworthEngine.seedChoice(entered, original > 0 ? original : null, StrategyEngine.FIXED.moomae);
+    return NetworthEngine.seedChoice(entered, original > 0 ? original : null, StrategyEngine.LEGACY_MOOMAE_SEED);
   }
 
-  // 전략별 숫자 (평가 기준 = 평가액 + 예수금, 원금 기준 = 매수금 + 예수금). 기존 화면 계산을 그대로 쓴다.
+  function localLedgerInputs() {
+    const invest = { seed_ledger: seedLedgerData() };
+    for (const key of ['tcc_tcore', 'tcc_tcycle', 'sc_history', 'thard_history', 'shard_history', 'pension_seeds'])
+      invest[key] = StrategyEngine.array(localStorage.getItem(key));
+    for (const key of ['tcc_cash', 'sc_cash', 'kstock_seed']) invest[key] = localStorage.getItem(key);
+    return invest;
+  }
+
+  function seedChangesKey(id) {
+    return 'strategy_seed_changes:' + (id || StrategyEngine.MAIN_GIST);
+  }
+
+  function currentSeedChanges() {
+    return StrategyEngine.array(localStorage.getItem(seedChangesKey(getGistConfig().id)));
+  }
+
+  function receiveStrategySeedChanges(id, changes) {
+    localStorage.setItem(seedChangesKey(id), JSON.stringify(changes));
+  }
+
+  function ledgerSeed(id, date = currentStrategyDate()) {
+    return StrategyEngine.seedAt(id, date, StrategyEngine.baseSeed(localLedgerInputs(), id, date), currentSeedChanges());
+  }
+
+  function sumKnown(values) {
+    return values.every(Number.isFinite) ? values.reduce((sum, value) => sum + value, 0) : null;
+  }
+
+  function signedPercent(rate) {
+    return (rate >= 0 ? '+' : '') + rate.toFixed(1) + '%';
+  }
+
+  function currentStrategyDate() {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format();
+  }
+
+  // 전략별 숫자 (평가 기준 = 평가액 + 예수금, 원금 기준 = 매수금 + 예수금).
   function nwStrategyRows() {
-    const F = (window.StrategyEngine && StrategyEngine.FIXED) || {};
-    const led = seedLedgerData();
-    const ledgerSeed = (id, fallback) => NetworthEngine.num(led[id]?.seed) ?? NetworthEngine.num(fallback);
-    const tqqq = parseFloat(localStorage.getItem('tcc_tqqq_price') || '0');
-    const soxl = parseFloat(localStorage.getItem('sc_soxl_price')  || '0');
-    const hist = k => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch (_) { return []; } };
-    const evalOf = (shares, px, cash) => shares > 0 && !(px > 0) ? null : shares * (px || 0) + cash;
+    const invest = localLedgerInputs();
+    const date = currentStrategyDate();
+    const tqqq = StrategyEngine.num(localStorage.getItem('tcc_tqqq_price'));
+    const soxl = StrategyEngine.num(localStorage.getItem('sc_soxl_price'));
+    const changes = currentSeedChanges();
+    const valuation = (id, px) => StrategyEngine.ledgerValuation(invest, id, date, px, changes);
     const rows = [];
 
-    const tc = calcPosition(hist('tcc_tcore')), ts = calcPosition(hist('tcc_tcycle'));
-    const tccCash = parseFloat(localStorage.getItem('tcc_cash') || '0') || 0;
-    rows.push({ id: 'tcc', name: 'TCC (T코어+T사이클)', currency: 'USD', seed: (ledgerSeed('tcore', F.tcore) || 0) + (ledgerSeed('tcycle', F.tcycle) || 0),
-      evalValue: evalOf(tc.currentShares + ts.currentShares, tqqq, tccCash),
-      principal: tc.costBasis + ts.costBasis + tccCash, ledgerCash: tccCash });
+    const tc = valuation('tcore', tqqq), ts = valuation('tcycle', tqqq);
+    const tccCash = tc.cash + ts.cash;
+    rows.push({ id: 'tcc', name: 'TCC (T코어+T사이클)', currency: 'USD', seed: sumKnown([tc.seed, ts.seed]),
+      evalValue: sumKnown([tc.assets, ts.assets]),
+      principal: calcPosition(invest.tcc_tcore).costBasis + calcPosition(invest.tcc_tcycle).costBasis + tccCash,
+      ledgerCash: tccCash });
 
-    const sc = calcPosition(hist('sc_history'));
-    const scCash = parseFloat(localStorage.getItem('sc_cash') || '0') || 0;
-    rows.push({ id: 'scycle', name: 'S사이클', currency: 'USD', seed: ledgerSeed('scycle', F.scycle),
-      evalValue: evalOf(sc.currentShares, soxl, scCash), principal: sc.costBasis + scCash, ledgerCash: scCash });
+    const sc = valuation('scycle', soxl);
+    rows.push({ id: 'scycle', name: 'S사이클', currency: 'USD', seed: sc.seed, evalValue: sc.assets,
+      principal: calcPosition(invest.sc_history).costBasis + sc.cash, ledgerCash: sc.cash });
 
-    if (vrGistData) {
-      const sh = parseFloat(vrGistData.vr_shares) || 0, pool = parseFloat(vrGistData.vr_pool) || 0;
-      const vrSeed = NetworthEngine.num(vrGistData.vr_seed);
-      rows.push({ id: 'vr', name: 'VR', currency: 'USD', seed: nwExternalSeed('vr').value, evalValue: evalOf(sh, tqqq, pool),
-        principal: vrSeed, ledgerCash: pool, note: '원금 = 입금 누계(VR은 평단 기록 없음)' });
-    } else {
-      rows.push({ id: 'vr', name: 'VR', currency: 'USD', seed: nwExternalSeed('vr').value, evalValue: null, principal: null, ledgerCash: null, note: 'VR 자료 없음 · 전략현황 탭에서 불러오기' });
-    }
+    const vr = StrategyEngine.vrValuation(vrGistData, date, tqqq);
+    rows.push({ id: 'vr', name: 'VR', currency: 'USD', seed: vr.seed, evalValue: vr.assets,
+      principal: vr.seed, ledgerCash: vr.cash, note: '원금 = 입금 누계 (VR은 평단 기록 없음)' });
 
     if (mumaeGistData) {
       const active = (mumaeGistData.portfolios || []).filter(p => !p.ended);
@@ -2981,15 +3012,16 @@
       rows.push({ id: 'mumae', name: '무매', currency: 'USD', seed: nwExternalSeed('mumae').value, evalValue: null, principal: null, ledgerCash: null, note: '무매 자료 없음 · 전략현황 탭에서 불러오기' });
     }
 
-    for (const [id, key, px, name] of [['thard', 'thard_history', tqqq, 'T하드'], ['shard', 'shard_history', soxl, 'S하드']]) {
-      const h = hist(key);
-      if (!h.length) continue;
-      const pos = calcPosition(h);
-      const buys = h.filter(r => r.type === 'buy').reduce((s, r) => s + r.shares * r.price, 0);
-      const inv = { seed_ledger: seedLedgerData(), shard_history: hist('shard_history'), thard_history: hist('thard_history') };
-      const hs = id === 'shard' ? StrategyEngine.hardSeed(inv, 'shard1') + StrategyEngine.hardSeed(inv, 'shard2') : buys;
-      rows.push({ id, name, currency: 'USD', seed: hs, evalValue: evalOf(pos.currentShares, px, 0),
-        principal: pos.costBasis, ledgerCash: null, note: id === 'shard' ? '시드 = 고정 가상 시드(원장) · 매수금은 워시 전 원가' : '시드 = 누적 매수금 · 예수금 없음' });
+    for (const [id, ids, key, px, name] of [
+      ['thard', ['thard'], 'thard_history', tqqq, 'T하드'],
+      ['shard', ['shard1', 'shard2'], 'shard_history', soxl, 'S하드']
+    ]) {
+      const values = ids.map(strategy => valuation(strategy, px));
+      if (!values.some(value => value.trades || value.seed > 0)) continue;
+      const cash = sumKnown(values.map(value => value.cash));
+      rows.push({ id, name, currency: 'USD', seed: sumKnown(values.map(value => value.seed ?? 0)),
+        evalValue: sumKnown(values.map(value => value.assets)),
+        principal: calcPosition(invest[key]).costBasis + cash, ledgerCash: cash });
     }
 
     const pen = nwPension();
@@ -2998,7 +3030,7 @@
       note: pen.evalValue === null ? '퇴직연금 가격 없음' : '예수금은 퇴직연금 계좌 안 현금(스냅샷 밖)' });
 
     const kLatest = [...getKstockHistory()].sort((a, b) => b.date.localeCompare(a.date))[0];
-    const kSeed = NetworthEngine.num(localStorage.getItem('kstock_seed'));
+    const kSeed = ledgerSeed('kstock', kLatest?.date);
     rows.push(kLatest
       ? { id: 'kstock', name: '국장', currency: 'KRW', seed: kSeed, evalValue: (kLatest.eval || 0) + (kLatest.cash || 0),
           principal: kSeed, ledgerCash: kLatest.cash || 0, note: `원금 = 시드(매수금 기록 없음) · ${kLatest.date} 기준` }
@@ -3667,6 +3699,14 @@
     };
   }
 
+  function currentAllocationSeeds() {
+    return {
+      tcc: sumKnown([ledgerSeed('tcore'), ledgerSeed('tcycle')]),
+      scycle: ledgerSeed('scycle'),
+      vr: StrategyEngine.num(vrGistData?.vr_seed)
+    };
+  }
+
   function saveConfigForm() {
     const totalSeed = parseFloat(document.getElementById('cfg-total-seed').value) || 0;
     const ratios = {
@@ -3698,12 +3738,35 @@
     return loadAllGistData();
   }
 
+  function investGistSyncKey() {
+    const { id, vrId, mumaeId } = getGistConfig();
+    return ['invest_gist_sync', id, vrId, mumaeId].join(':');
+  }
+
+  function gistSyncLabel(timestamp) {
+    return '마지막 Gist 동기화 시각 ' + (timestamp
+      ? new Date(timestamp).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) + ' KST'
+      : '기록 없음');
+  }
+
+  function renderInvestGistSync() {
+    const label = gistSyncLabel(localStorage.getItem(investGistSyncKey()));
+    document.querySelectorAll('[data-invest-gist-sync]').forEach(el => { el.textContent = label; });
+  }
+
   // Gist 4종(알람상태·투자데이터·VR·무매) 전체 불러오기 — init() 및 수동 버튼에서 공통 사용
   async function loadAllGistData() {
     const { id, token } = getGistConfig();
-    const tasks = [fetchVrGist(), fetchMumaeGist()];
-    if (id && token) tasks.push(fetchGistData(), fetchInvestData());
-    await Promise.all(tasks);
+    const syncKey = investGistSyncKey();
+    renderInvestGistSync();
+    const [vr, moomae, invest] = await Promise.all([
+      fetchVrGist(), fetchMumaeGist(), id ? fetchInvestData() : false,
+      id && token ? fetchGistData() : null
+    ]);
+    if (vr && moomae && invest && investGistSyncKey() === syncKey) {
+      localStorage.setItem(syncKey, new Date().toISOString());
+      renderInvestGistSync();
+    }
     try { await syncServerPrices(); } catch (_) {}
   }
 
@@ -3784,17 +3847,17 @@
     document.getElementById('cfg-ratio-vr').value      = cfg.ratios.vr;
     document.getElementById('cfg-ratio-moomae').value  = cfg.ratios.moomae;
 
-    // 각 카드 할당 시드
-    const tccAllocEl = document.getElementById('ov-tcc-alloc');
-    if (tccAllocEl) tccAllocEl.textContent = alloc.tcc > 0 ? fmt$(alloc.tcc) + ' (' + fmtPct(cfg.ratios.tcc) + ')' : '--';
-    const scAllocEl = document.getElementById('ov-sc-alloc');
-    if (scAllocEl) scAllocEl.textContent = alloc.scycle > 0 ? fmt$(alloc.scycle) + ' (' + fmtPct(cfg.ratios.scycle) + ')' : '--';
-    document.getElementById('ov-moomae-alloc').textContent = alloc.moomae > 0 ? fmt$(alloc.moomae) + ' (' + fmtPct(cfg.ratios.moomae) + ')' : '--';
-    document.getElementById('ov-vr-alloc').textContent     = alloc.vr     > 0 ? fmt$(alloc.vr)     + ' (' + fmtPct(cfg.ratios.vr)     + ')' : '--';
-
-    // 각 탭 할당 시드
-    document.getElementById('tcc-alloc-seed').textContent = alloc.tcc    > 0 ? fmt$(alloc.tcc)    : '--';
-    document.getElementById('sc-alloc-seed').textContent  = alloc.scycle > 0 ? fmt$(alloc.scycle) : '--';
+    const target = [['TCC', 'tcc'], ['S사이클', 'scycle'], ['VR', 'vr'], ['무매', 'moomae']];
+    document.getElementById('overview-target-allocation').textContent = target
+      .map(([name, id]) => name + ' ' + fmt$(alloc[id]) + ' (' + fmtPct(cfg.ratios[id]) + ')').join(' · ');
+    const tcc = sumKnown([ledgerSeed('tcore'), ledgerSeed('tcycle')]);
+    const sc = ledgerSeed('scycle');
+    for (const [id, value] of [['ov-tcc-alloc', tcc], ['tcc-alloc-seed', tcc], ['ov-sc-alloc', sc],
+      ['sc-alloc-seed', sc], ['ov-vr-alloc', StrategyEngine.num(vrGistData?.vr_seed)],
+      ['ov-moomae-alloc', nwExternalSeed('mumae').value]]) {
+      const element = document.getElementById(id);
+      if (element) element.textContent = value === null ? '--' : fmt$(value);
+    }
 
     renderSeedLedger();
     renderOverviewHeader();
@@ -3820,7 +3883,7 @@
     showToast('시드 원장 저장 · 이 기기에 반영, Gist 연동 시 동기화', 'ok');
   }
   function saveExternalSeed(id) {
-    if (!['vr', 'mumae'].includes(id)) return;
+    if (id !== 'mumae') return;
     const value = document.getElementById('sl-seed-' + id).value.trim();
     const amount = value === '' ? null : Number(value);
     if (amount !== null && (!Number.isFinite(amount) || amount < 0)) { showToast('0 이상의 시드를 입력하세요', 'error'); return; }
@@ -3858,7 +3921,9 @@
         ${x.washNote ? `<p class="text-[9px] text-[#475569] mt-0.5">${x.washNote}</p>` : ''}
       </div>`;
     }).join('');
-    const externalBlocks = [['vr', 'VR'], ['mumae', '무매']].map(([id, name]) => {
+    const vrBlock = '<div class="bg-[#0f172a] rounded-lg p-3"><p class="text-xs font-bold">VR</p>'
+      + row('입금 누계 (VR Gist)', usd(StrategyEngine.num(vrGistData?.vr_seed))) + '</div>';
+    const externalBlocks = [['mumae', '무매']].map(([id, name]) => {
       const seed = nwExternalSeed(id);
       const sourceLabel = seed.source === 'manual' ? '직접 입력' : seed.source === 'gist' ? '자동 원금' : seed.source === 'default' ? '기존 기본 시드' : '자료 없음';
       const original = id === 'vr' ? NetworthEngine.num(vrGistData?.vr_seed) : NetworthEngine.num(mumaeGistData?.initial_totalSeed);
@@ -3872,79 +3937,37 @@
         <div class="flex justify-end"><button onclick="saveExternalSeed('${id}')" class="text-[10px] bg-blue-600 text-white px-3 py-1 rounded-lg active:opacity-70">입력 저장</button></div>
       </div>`;
     }).join('');
-    el.innerHTML = `<p class="text-[10px] text-[#64748b] font-medium mb-2">최초원금 → 추가입금 → 현재시드 → 매수금</p><div class="space-y-2">${blocks}${externalBlocks}</div>`;
+    el.innerHTML = `<p class="text-[10px] text-[#64748b] font-medium mb-2">최초원금 → 추가입금 → 현재시드 → 매수금</p><div class="space-y-2">${blocks}${vrBlock}${externalBlocks}</div>`;
   }
 
   function renderOverviewHeader() {
-    const alloc  = calcAllocations();
-    const tqqq   = parseFloat(localStorage.getItem('tcc_tqqq_price') || '0');
-    const soxl   = parseFloat(localStorage.getItem('sc_soxl_price')  || '0');
     const fmt$   = v => '$' + Math.round(v).toLocaleString('en-US');
     const fmtW   = v => '₩' + Math.round(v).toLocaleString('ko-KR');
     const fmtPct = v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
 
-    // ── 미국 시드
-    const seedUs = alloc.tcc + alloc.scycle + alloc.vr + alloc.moomae;
+    const rows = nwStrategyRows();
+    const usa = rows.filter(row => row.currency === 'USD');
+    const seedUs = sumKnown(usa.map(row => row.seed));
+    const evalUs = sumKnown(usa.map(row => row.evalValue));
 
-    // ── 미국 현평가금
-    const tcPos  = calcPosition(JSON.parse(localStorage.getItem('tcc_tcore')  || '[]'));
-    const tsPos  = calcPosition(JSON.parse(localStorage.getItem('tcc_tcycle') || '[]'));
-    const tccCash = parseFloat(localStorage.getItem('tcc_cash') || '0');
-    const scPos  = calcPosition(JSON.parse(localStorage.getItem('sc_history') || '[]'));
-    const scCash = parseFloat(localStorage.getItem('sc_cash')   || '0');
-    let evalUs = (tcPos.currentShares + tsPos.currentShares) * tqqq + tccCash
-               + scPos.currentShares * soxl + scCash;
-    if (vrGistData) {
-      evalUs += (parseFloat(vrGistData.vr_shares) || 0) * tqqq
-              + (parseFloat(vrGistData.vr_pool)   || 0);
-    }
-    if (mumaeGistData) {
-      const active    = (mumaeGistData.portfolios || []).filter(p => !p.ended);
-      const mSeed     = active.reduce((s, p) => s + (p.seed || 0), 0);
-      const mCost     = active.reduce((s, p) => s + p.hold_qty * (p.avg_price || 0), 0);
-      const mEval     = active.reduce((s, p) => {
-        const px = (p.symbol || '').toUpperCase() === 'SOXL' ? soxl : tqqq;
-        return s + p.hold_qty * px;
-      }, 0);
-      evalUs += mEval + (mSeed - mCost);
-    }
+    const korea = rows.filter(row => row.currency === 'KRW');
+    const seedKr = sumKnown(korea.map(row => row.seed));
+    const evalKr = sumKnown(korea.map(row => row.evalValue));
 
-    // ── 원화 시드
-    const pensionSeed = getPensionSeeds().reduce((s, r) => s + r.amount, 0);
-    const kstockSeed  = parseFloat(localStorage.getItem('kstock_seed') || '0');
-    const seedKr = pensionSeed + kstockSeed;
+    document.getElementById('ov-seed-us').textContent = seedUs === null ? '--' : fmt$(seedUs);
+    document.getElementById('ov-eval-us').textContent = evalUs === null ? '--' : fmt$(evalUs);
+    const usPnl = evalUs !== null && seedUs > 0 ? (evalUs - seedUs) / seedUs * 100 : null;
+    const usPnlEl = document.getElementById('ov-pnl-us');
+    usPnlEl.textContent = usPnl === null ? '--' : fmtPct(usPnl);
+    usPnlEl.className = 'font-medium ' + (usPnl === null ? 'text-[#94a3b8]' : usPnl >= 0 ? 'text-green-400' : 'text-red-400');
 
-    // ── 원화 현평가금
-    const holdings    = getPensionHoldings();
-    const prices      = getPensionPrices();
-    const pensionCash = parseFloat(localStorage.getItem('pension_cash') || '0');
-    const pensionEval = holdings.reduce((s, h) => s + h.shares * (prices[h.ticker] || 0), 0);
-    const kLatest     = [...getKstockHistory()].sort((a, b) => b.date.localeCompare(a.date))[0];
-    const kEval       = kLatest ? (kLatest.eval || 0) + (kLatest.cash || 0) : 0;
-    const evalKr = pensionEval + pensionCash + kEval;
+    document.getElementById('ov-seed-kr').textContent = seedKr === null ? '--' : fmtW(seedKr);
+    document.getElementById('ov-eval-kr').textContent = evalKr === null ? '--' : fmtW(evalKr);
+    const krPnl = evalKr !== null && seedKr > 0 ? (evalKr - seedKr) / seedKr * 100 : null;
+    const krPnlEl = document.getElementById('ov-pnl-kr');
+    krPnlEl.textContent = krPnl === null ? '--' : fmtPct(krPnl);
+    krPnlEl.className = 'font-medium ' + (krPnl === null ? 'text-[#94a3b8]' : krPnl >= 0 ? 'text-green-400' : 'text-red-400');
 
-    // ── 렌더
-    document.getElementById('ov-seed-us').textContent = seedUs > 0 ? fmt$(seedUs) : '--';
-    if (evalUs > 0 && seedUs > 0) {
-      document.getElementById('ov-eval-us').textContent = fmt$(evalUs);
-      const pnl = (evalUs / seedUs - 1) * 100;
-      const el  = document.getElementById('ov-pnl-us');
-      el.textContent = fmtPct(pnl);
-      el.className   = 'font-medium ' + (pnl >= 0 ? 'text-green-400' : 'text-red-400');
-    } else {
-      document.getElementById('ov-eval-us').textContent = '--';
-    }
-
-    document.getElementById('ov-seed-kr').textContent = seedKr > 0 ? fmtW(seedKr) : '--';
-    if (evalKr > 0 && seedKr > 0) {
-      document.getElementById('ov-eval-kr').textContent = fmtW(evalKr);
-      const pnl = (evalKr / seedKr - 1) * 100;
-      const el  = document.getElementById('ov-pnl-kr');
-      el.textContent = fmtPct(pnl);
-      el.className   = 'font-medium ' + (pnl >= 0 ? 'text-green-400' : 'text-red-400');
-    } else {
-      document.getElementById('ov-eval-kr').textContent = '--';
-    }
   }
 
   // ══════════════════════════════════
@@ -3970,12 +3993,13 @@
     const latest = sorted[0];
     if (latest) {
       const total = latest.eval + latest.cash;
+      const reportingSeed = ledgerSeed('kstock', latest.date);
       document.getElementById('kstock-last-date').textContent = latest.date;
       document.getElementById('kstock-eval').textContent  = fmtW(latest.eval);
       document.getElementById('kstock-cash').textContent  = fmtW(latest.cash);
       document.getElementById('kstock-total').textContent = fmtW(total);
-      if (seed > 0) {
-        const pnl = (total / seed - 1) * 100;
+      if (reportingSeed > 0) {
+        const pnl = (total / reportingSeed - 1) * 100;
         const el = document.getElementById('kstock-pnl');
         el.textContent = fmtPct(pnl);
         el.className   = pctCls(pnl);
@@ -3985,9 +4009,9 @@
       document.getElementById('ov-kstock-total').textContent = fmtW(total);
       document.getElementById('ov-kstock-eval').textContent  = fmtW(latest.eval);
       document.getElementById('ov-kstock-cash').textContent  = fmtW(latest.cash);
-      document.getElementById('ov-kstock-seed').textContent  = seed > 0 ? fmtW(seed) : '--';
-      if (seed > 0) {
-        const pnl = (total / seed - 1) * 100;
+      document.getElementById('ov-kstock-seed').textContent  = reportingSeed > 0 ? fmtW(reportingSeed) : '--';
+      if (reportingSeed > 0) {
+        const pnl = (total / reportingSeed - 1) * 100;
         const el  = document.getElementById('ov-kstock-pnl');
         el.textContent = fmtPct(pnl);
         el.className   = 'text-[15px] font-bold ' + (pnl >= 0 ? 'text-green-400' : 'text-red-400');
@@ -4127,6 +4151,7 @@
       renderSeedLedger();
       renderNetworth();
       if (vrGistData && mumaeGistData) { document.getElementById('rebalance-hint').classList.add('hidden'); }
+      return true;
     } catch (err) {
       console.error('VR Gist 오류:', err.message);
     }
@@ -4134,7 +4159,6 @@
 
   function renderVrCard(d) {
     const shares = parseFloat(d.vr_shares) || 0;
-    const pool   = parseFloat(d.vr_pool)   || 0;
     const tqqq   = parseFloat(localStorage.getItem('tcc_tqqq_price') || '0');
     const fmt$   = v => '$' + Math.round(v).toLocaleString('en-US');
 
@@ -4158,31 +4182,19 @@
       vhigh = v2 * 1.15;
     }
 
-    const evalVal = shares * tqqq;
-    const total   = evalVal + pool;
-
-    document.getElementById('ov-vr-pool').textContent  = fmt$(pool);
+    const value = StrategyEngine.vrValuation(d, currentStrategyDate(), tqqq);
+    const show = amount => amount === null ? '--' : fmt$(amount);
+    document.getElementById('ov-vr-pool').textContent   = show(value.cash);
     document.getElementById('ov-vr-shares').textContent = shares + '주';
     document.getElementById('ov-vr-v2').textContent    = fmt$(v2);
     document.getElementById('ov-vr-vlow').textContent  = fmt$(vlow);
     document.getElementById('ov-vr-vhigh').textContent = fmt$(vhigh);
-
-    const vrSeed = parseFloat(d.vr_seed) || calcAllocations().vr;
-    if (vrSeed > 0) {
-      document.getElementById('ov-vr-alloc').textContent = '$' + Math.round(vrSeed).toLocaleString('en-US');
-    }
-    if (tqqq > 0) {
-      document.getElementById('ov-vr-eval').textContent  = fmt$(evalVal);
-      document.getElementById('ov-vr-total').textContent = fmt$(total);
-      if (vrSeed > 0) {
-        document.getElementById('ov-vr-achieve').textContent = (total / vrSeed * 100).toFixed(0) + '%';
-      }
-      document.getElementById('ov-vr-pnl').textContent = fmt$(total);
-      document.getElementById('ov-vr-pnl').className   = 'font-medium text-[#f1f5f9]';
-    } else {
-      document.getElementById('ov-vr-eval').textContent  = '--';
-      document.getElementById('ov-vr-total').textContent = '--';
-    }
+    document.getElementById('ov-vr-alloc').textContent = show(value.seed);
+    document.getElementById('ov-vr-eval').textContent  = show(value.equity);
+    document.getElementById('ov-vr-total').textContent = show(value.assets);
+    document.getElementById('ov-vr-pnl').textContent = show(value.assets);
+    const rate = value.assets !== null && value.seed > 0 ? (value.assets / value.seed - 1) * 100 : null;
+    document.getElementById('ov-vr-achieve').textContent = rate === null ? '--' : signedPercent(rate);
     renderOverviewHeader();
   }
 
@@ -4203,6 +4215,7 @@
       renderSeedLedger();
       renderNetworth();
       if (vrGistData && mumaeGistData) { document.getElementById('rebalance-hint').classList.add('hidden'); }
+      return true;
     } catch (err) {
       document.getElementById('ov-moomae-list').innerHTML =
         `<p class="text-[10px] text-red-400 text-center py-2">로드 실패: ${err.message}</p>`;
@@ -4276,13 +4289,15 @@
 
   async function fetchInvestData() {
     const { id, token } = getGistConfig();
-    if (!id || !token) return;
+    if (!id) return;
 
     // 1단계: 수신 — 실패하면 로컬 데이터가 최신이 아닐 수 있으므로 경고
-    let d;
+    let d, changesLoaded = true;
+    const headers = { Accept: 'application/vnd.github+json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
     try {
       const res = await fetch(`https://api.github.com/gists/${id}`, {
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github.v3+json' }
+        headers, cache: 'no-store'
       });
       if (!res.ok) {
         if (res.status === 401) {
@@ -4300,10 +4315,29 @@
       const gist = await res.json();
       primeServerPrices(gist);
       nwReceiveHistory(gist);
-      const content = gist.files?.['invest_data.json']?.content;
+      const file = gist.files?.['invest_data.json'];
+      let content = file?.content;
+      if (file?.truncated) {
+        const raw = await fetch(file.raw_url, { cache: 'no-store' });
+        if (!raw.ok) throw new Error('투자 원장 전체 읽기 실패');
+        content = await raw.text();
+      }
       // 첫 사용 시엔 파일이 아직 없음 — 오류 아님(첫 저장 때 생성됨)
       if (!content) { syncErr.pull = null; renderSyncStatus(); return; }
       d = JSON.parse(content);
+      const history = gist.files?.[StrategyEngine.FILE];
+      if (!history) receiveStrategySeedChanges(id, []);
+      else {
+        try {
+          const raw = history.truncated ? await fetch(history.raw_url, { cache: 'no-store' }) : null;
+          if (raw && !raw.ok) throw new Error('시드 증감 파일 읽기 실패');
+          const data = StrategyEngine.validate(JSON.parse(raw ? await raw.text() : history.content));
+          receiveStrategySeedChanges(id, data.seedChanges);
+        } catch (_) {
+          // 기존 이 기기의 시드 증감 캐시를 유지한다.
+          changesLoaded = false;
+        }
+      }
     } catch (e) {
       pullFailed(e.name === 'SyntaxError' ? '데이터 형식 오류' : '네트워크 오류');
       return;
@@ -4331,6 +4365,7 @@
     } catch (e) {
       showToast(`⚠️ 화면 갱신 오류: ${e.message} · 새로고침 필요`, 'error', { tag: 'render-fail' });
     }
+    return changesLoaded;
   }
 
   // 토스트 알림
@@ -4590,7 +4625,7 @@ function doGet(e) {
   }
 
   function updateSheetsPreview() {
-    const alloc = calcAllocations();
+    const alloc = currentAllocationSeeds();
     const tqqq = parseFloat(localStorage.getItem('tcc_tqqq_price') || '0');
     const soxl = parseFloat(localStorage.getItem('sc_soxl_price') || '0');
     const tcPos = calcPosition(JSON.parse(localStorage.getItem('tcc_tcore') || '[]'));
@@ -4599,7 +4634,7 @@ function doGet(e) {
     const scPos = calcPosition(JSON.parse(localStorage.getItem('sc_history') || '[]'));
     const scEval = scPos.currentShares * soxl;
     const pensionEval = getPensionHoldings().reduce((s, h) => s + h.shares * (getPensionPrices()[h.ticker] || 0), 0);
-    const pensionSeed = getPensionSeeds().reduce((s, r) => s + r.amount, 0);
+    const pensionSeed = ledgerSeed('pension');
 
     const fmt$ = v => v > 0 ? '$' + Math.round(v).toLocaleString() : '--';
     const fmtW = v => v > 0 ? '₩' + Math.round(v).toLocaleString() : '--';
@@ -4630,7 +4665,7 @@ function doGet(e) {
     statusEl.className = 'text-xs text-center mb-2 py-1 rounded-lg text-[#94a3b8] bg-[#1e293b]';
     statusEl.classList.remove('hidden');
 
-    const alloc  = calcAllocations();
+    const alloc  = currentAllocationSeeds();
     const tqqq   = parseFloat(localStorage.getItem('tcc_tqqq_price') || '0');
     const soxl   = parseFloat(localStorage.getItem('sc_soxl_price')  || '0');
     const fmtPct = v => (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
@@ -4643,8 +4678,9 @@ function doGet(e) {
     const cashTcc = parseFloat(document.getElementById('sheets-cash-tcc').value) || 0;
     const tsGrand = tsEval + cashTcc;
     const tccGrand = tcEval + tsGrand;
-    const tcPnl   = tcPos.costBasis > 0 ? fmtPct((tcEval / tcPos.costBasis - 1) * 100) : '';
-    const tsPnl   = (tsPos.costBasis + cashTcc) > 0 ? fmtPct((tsGrand / (tsPos.costBasis + cashTcc) - 1) * 100) : '';
+    const coreSeed = ledgerSeed('tcore'), cycleSeed = ledgerSeed('tcycle');
+    const tcPnl   = coreSeed > 0 ? fmtPct((tcEval / coreSeed - 1) * 100) : '';
+    const tsPnl   = cycleSeed > 0 ? fmtPct((tsGrand / cycleSeed - 1) * 100) : '';
     const tccPnl  = alloc.tcc > 0 ? fmtPct((tccGrand / alloc.tcc - 1) * 100) : '';
     const scSide  = tsEval + cashTcc;
     let tccRatio  = '';

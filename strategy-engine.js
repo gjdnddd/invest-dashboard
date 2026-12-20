@@ -14,7 +14,7 @@
     ['scycle', 'S사이클', 'USD'], ['shard1', 'S하드 1차', 'USD'], ['shard2', 'S하드 2차', 'USD'],
     ['thard', 'T하드', 'USD'], ['pension', '퇴직연금', 'KRW'], ['kstock', '국내주식', 'KRW']
   ].map(([id, name, currency]) => ({ id, name, currency }));
-  const FIXED = { moomae: 99000, tcore: 44171.72, tcycle: 54798, scycle: 53351.353 };
+  const LEGACY_MOOMAE_SEED = 99000;
   // 승인된 고정 가상 시드(2026-12-17). 최초원금·추가입금은 자료 확인 전까지 null.
   const DEFAULT_SEED_LEDGER = {
     tcore:{initial:null,added:null,seed:44171.72,washRef:44175,washNote:'02 TQQQ 526@52.77 + 03 TQQQ 550@29.85 (근사, 12/17 메리츠 평단×수량)'},
@@ -91,20 +91,56 @@
   function seedLedger(invest) {
     const out = {}, led = invest?.seed_ledger || DEFAULT_SEED_LEDGER;
     for (const id of Object.keys(LEDGER_LOTS)) {
-      const e = led[id]; if (!e || num(e.seed) === null) continue;
+      const e = led[id] ?? DEFAULT_SEED_LEDGER[id];
+      const seed = baseSeed(invest, id);
+      if (seed === null) continue;
       let rows = array(invest?.[LEDGER_LOTS[id]]).filter(r => r.type === 'buy');
       if (id.startsWith('shard')) rows = rows.filter(r => Number(r.stage) === Number(id.at(-1)));
       const buyCost = round(rows.reduce((s, r) => s + r.shares * r.price, 0));
-      const seed = Number(e.seed), gap = round(seed - buyCost);
-      out[id] = { initial: num(e.initial), added: num(e.added), seed, buyCost,
+      const gap = round(seed - buyCost);
+      out[id] = { initial: num(e?.initial), added: num(e?.added), seed, buyCost,
         neededSeed: gap < 0 ? 0 : gap, excess: gap < 0 ? round(-gap) : 0,
-        holdings: e.holdings || null, washRef: e.washRef ?? null, washNote: e.washNote || null };
+        holdings: e?.holdings || null, washRef: e?.washRef ?? null, washNote: e?.washNote || null };
     }
     return out;
   }
+  function baseSeed(invest, id, date = '9999-12-31') {
+    const seed = num(invest?.seed_ledger?.[id]?.seed);
+    if (seed !== null) return seed;
+    if (id === 'kstock') return num(invest?.kstock_seed);
+    if (id === 'pension') {
+      const deposits = array(invest?.pension_seeds).filter(event => event.date <= date);
+      return deposits.length ? deposits.reduce((sum, event) => sum + Number(event.amount), 0) : null;
+    }
+    if (!invest?.seed_ledger && DEFAULT_SEED_LEDGER[id]) return DEFAULT_SEED_LEDGER[id].seed;
+    if (isHard(id) && array(invest?.[LEDGER_LOTS[id]]).length)
+      return ledger(hardRows(invest, id), null).buys;
+    return num(DEFAULT_SEED_LEDGER[id]?.seed);
+  }
   function hardSeed(invest, id) {
-    const e = (invest?.seed_ledger || DEFAULT_SEED_LEDGER)[id];
-    return num(e?.seed) !== null ? Number(e.seed) : ledger(hardRows(invest, id), null).buys;
+    return baseSeed(invest, id) ?? 0;
+  }
+  function ledgerValuation(invest, id, date, price, changes = []) {
+    const rows = array(invest?.[LEDGER_LOTS[id]]).filter(r => !r.date || r.date <= date);
+    if (id.startsWith('shard') && rows.some(r => ![1, 2].includes(Number(r.stage))))
+      throw new Error('S하드 거래 차수 누락');
+    const lots = id.startsWith('shard') ? hardRows({ shard_history: rows }, id) : rows;
+    const l = ledger(lots, price);
+    const seed = seedAt(id, date, baseSeed({ ...invest, [LEDGER_LOTS[id]]: rows }, id), changes);
+    const equity = l.shares === 0 ? 0 : num(price) > 0 ? l.shares * Number(price) : null;
+    // TCC의 공용 예수금은 기존 전략현황 표기대로 T사이클에 귀속한다.
+    const cash = isHard(id) ? l.cashFlow + l.buys
+      : id === 'tcycle' ? num(invest?.tcc_cash) ?? 0
+      : id === 'scycle' ? num(invest?.sc_cash) ?? 0 : 0;
+    return { seed, equity, cash, assets: equity === null ? null : equity + cash, trades: lots.length };
+  }
+  function vrValuation(vr, date, price) {
+    const current = num(vr?.vr_seed), shares = num(vr?.vr_shares), pool = num(vr?.vr_pool);
+    const future = vrEvents(vr).filter(e => e.date > date).reduce((s, e) => s + e.amount, 0);
+    const seed = current === null ? null : current - future;
+    const equity = shares === 0 ? 0 : shares !== null && num(price) > 0 ? shares * Number(price) : null;
+    const cash = pool === null ? null : pool - future;
+    return { seed, equity, cash, assets: equity === null || cash === null ? null : equity + cash };
   }
   function isHard(id) { return ['shard1','shard2','thard'].includes(id); }
   function hardRows(invest,id) {
@@ -134,38 +170,32 @@
   function build({ date, invest, vr, moomae, prices = {}, changes = [], recordedAt = new Date().toISOString(), includeManual = false }) {
     const result = [], meta = { recordedAt, source: 'Gist 전략 원장', priceSource: prices.source || '수동 확인 가격' };
     const add = (id, seed, profit, extra) => result.push(point(id, date, seed, profit, { ...meta, ...extra }));
-    for (const [id, key, ticker] of [['tcore','tcc_tcore','TQQQ'],['tcycle','tcc_tcycle','TQQQ'],['scycle','sc_history','SOXL'],['shard1','shard_history','SOXL'],['shard2','shard_history','SOXL'],['thard','thard_history','TQQQ']]) {
-      if (!invest || !Array.isArray(invest[key])) continue;
-      if(key==='shard_history' && invest[key].some(r=>![1,2].includes(Number(r.stage))))throw new Error('S하드 거래 차수 누락');
-      const rows = invest[key].filter(r => r.date <= date && (key!=='shard_history'||Number(r.stage)===Number(id.at(-1))));
-      if (!rows.length) continue;
-      const l = ledger(rows, prices[ticker]);
-      const hard = isHard(id);
-      const base = hard ? hardSeed(invest, id) : FIXED[id];
-      // 고정 가상 시드: 수익 = 평가금 − 시드 (시드가 매수금과 다르면 차이만큼 보정)
-      const profit = l.profit === null ? null : l.profit + l.buys - base;
-      add(id, seedAt(id, date, base, changes), profit,
-        { quality: id === 'scycle' ? 'estimated' : 'observed', note: id === 'scycle' ? '현재 원장 기준 · 이전 사이클 이익 미확인' : '', priceDate: prices.dates?.[ticker] || date, price:num(prices[ticker]), feesKnown: false });
+    for (const [id, ticker] of [['tcore','TQQQ'],['tcycle','TQQQ'],['scycle','SOXL'],['shard1','SOXL'],['shard2','SOXL'],['thard','TQQQ']]) {
+      if (!invest) continue;
+      const { seed, assets, trades, cash } = ledgerValuation(invest, id, date, prices[ticker], changes);
+      if (!trades && !cash && !(seed > 0 && Object.hasOwn(invest.seed_ledger || {}, id))) continue;
+      add(id, seed, assets === null || seed === null ? null : assets - seed,
+        { quality: ['scycle','tcycle'].includes(id) ? 'estimated' : 'observed',
+          note: ['scycle','tcycle'].includes(id) ? '현재 원장 기준 · 이전 사이클 실현손익 미확인' : '',
+          priceDate: prices.dates?.[ticker] || date, price:num(prices[ticker]), feesKnown: false });
     }
     if (vr) {
-      const futureDeposits = vrEvents(vr).filter(e => e.date > date).reduce((s,e) => s+e.amount,0);
-      const seed = seedAt('vr', date, num(vr.vr_seed) === null ? null : num(vr.vr_seed)-futureDeposits, changes);
-      const q = num(vr.vr_shares), pool = num(vr.vr_pool);
-      add('vr', seed, q !== null && pool !== null && num(prices.TQQQ) > 0 && seed !== null ? q * prices.TQQQ + pool - num(vr.vr_seed) : null, { priceDate: prices.dates?.TQQQ || date });
+      const { seed, assets } = vrValuation(vr, date, prices.TQQQ);
+      add('vr', seed, assets === null || seed === null ? null : assets - seed, { priceDate: prices.dates?.TQQQ || date });
     }
     if (moomae) {
       const current = num(moomae.totalSeed), initial = num(moomae.initial_totalSeed);
-      let unreal = 0, complete = current !== null && (initial === null || initial === FIXED.moomae);
+      let unreal = 0, complete = current !== null && (initial === null || initial === LEGACY_MOOMAE_SEED);
       for (const p of array(moomae.portfolios).filter(p => !p.ended)) {
         const q = num(p.hold_qty), avg = num(p.avg_price), px = num(prices[String(p.symbol).toUpperCase()]);
         if (q === null || avg === null || (q > 0 && !(px > 0))) complete = false;
         else if (q > 0) unreal += q * (px - avg);
       }
       // totalSeed already includes reinvested cycle profits. Never add acc_profit again.
-      add('moomae', FIXED.moomae, complete ? current - FIXED.moomae + unreal : null, { note: '최초 $99,000 고정 · 재투자 이익 포함', feesKnown: false });
+      add('moomae', LEGACY_MOOMAE_SEED, complete ? current - LEGACY_MOOMAE_SEED + unreal : null, { note: '최초 $99,000 고정 · 재투자 이익 포함', feesKnown: false });
     }
     if (includeManual && invest) {
-      const pensionSeed = array(invest.pension_seeds).filter(e => e.date <= date).reduce((s, e) => s + Number(e.amount), 0);
+      const pensionSeed = seedAt('pension', date, baseSeed(invest, 'pension', date), changes);
       const holds = array(invest.pension_holdings);
       let value = num(invest.pension_cash), complete = value !== null && holds.length > 0;
       for (const h of holds) {
@@ -173,9 +203,13 @@
         if (!(px > 0)) complete = false;
         else value += h.shares * px;
       }
-      add('pension', seedAt('pension', date, pensionSeed || null, changes), complete ? value - pensionSeed : null, { note: '보유·가격 기준일 수동 확인 필요' });
+      add('pension', pensionSeed, complete && pensionSeed !== null ? value - pensionSeed : null, { note: '보유·가격 기준일 수동 확인 필요' });
       const latest = array(invest.kstock_history).filter(h => h.date <= date).sort((a,b) => a.date.localeCompare(b.date)).at(-1);
-      if (latest) add('kstock', seedAt('kstock', latest.date, num(invest.kstock_seed), changes), Number(latest.eval) + Number(latest.cash) - Number(invest.kstock_seed), { date: latest.date, note: '국내주식 수동 입력 기준일' });
+      if (latest) {
+        const seed = seedAt('kstock', latest.date, baseSeed(invest, 'kstock', latest.date), changes);
+        add('kstock', seed, seed === null ? null : Number(latest.eval) + Number(latest.cash) - seed,
+          { date: latest.date, note: '국내주식 수동 입력 기준일' });
+      }
     }
     return result;
   }
@@ -225,5 +259,5 @@
         quality: left.quality === 'estimated' || right.quality === 'estimated' ? 'estimated' : 'observed'};
     });
   }
-  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, FIXED, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, hardSeed, DEFAULT_SEED_LEDGER, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
+  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, LEGACY_MOOMAE_SEED, baseSeed, ledgerValuation, vrValuation, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, hardSeed, DEFAULT_SEED_LEDGER, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
 });

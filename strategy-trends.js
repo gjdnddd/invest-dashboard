@@ -11,6 +11,18 @@
   const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year:'numeric', month:'2-digit', day:'2-digit' }).format(new Date());
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const config = () => ({ ...getGistConfig(), id: getGistConfig().id || E.MAIN_GIST });
+  function markGistSync() {
+    const c = config();
+    const key = ['trend_gist_sync', c.id, c.vrId, c.mumaeId].join(':');
+    const timestamp = new Date().toISOString();
+    localStorage.setItem(key, timestamp);
+    $('trend-gist-sync').textContent = gistSyncLabel(timestamp);
+  }
+  function showGistSync() {
+    const c = config();
+    const key = ['trend_gist_sync', c.id, c.vrId, c.mumaeId].join(':');
+    $('trend-gist-sync').textContent = gistSyncLabel(localStorage.getItem(key));
+  }
   function status(s, error = false) { $('trend-status').textContent = s; $('trend-status').style.color = error ? '#fca5a5' : '#94a3b8'; }
   async function gist(id) {
     const headers = { Accept: 'application/vnd.github+json' };
@@ -31,6 +43,7 @@
   }
   async function load() {
     if (busy) return;
+    showGistSync();
     busy = true; loaded = false; status('전략 원장과 추이 이력을 불러오는 중…');
     try {
       const c = config();
@@ -45,8 +58,10 @@
       sources = { invest: await parse(g,'invest_data.json'), vr: await parse(v,'vr_data.json'), moomae: await parse(m,'mumae_data.json'), prices: await parse(g,'dashboard_prices.json') };
       if (!sources.invest || !sources.vr || !sources.moomae) throw new Error('전략 원장 일부가 없습니다');
       db=E.migrateShard(db,sources.invest);
+      receiveStrategySeedChanges(c.id, db.seedChanges);
       loaded = true;
       makePreview(); render();
+      markGistSync();
       status(`${db.snapshots.length}개 기록 · 최신 자료 확인 완료 · 저장 전 미리보기`);
     } catch (e) { preview = []; render(); status(e.message, true); }
     finally { busy = false; }
@@ -76,7 +91,9 @@
     const saved = await r.json();
     const actual = await file(saved,E.FILE);
     if (actual !== content) throw new Error('저장 결과 확인 실패 · 다시 불러와 확인해 주세요');
-    db = next; remoteText = content; render();
+    db = next; remoteText = content;
+    receiveStrategySeedChanges(c.id, db.seedChanges);
+    render(); markGistSync();
   }
   async function save() {
     if (busy) return;
@@ -117,7 +134,8 @@
       const strategy = $('trend-seed-strategy').value, date = $('trend-seed-date').value, amount = Number($('trend-seed-amount').value);
       if (!date || !Number.isFinite(amount) || amount === 0 || !$('trend-seed-amount').value) throw new Error('날짜와 시드 증감액을 입력해 주세요');
       if (db.snapshots.some(p => p.strategy === strategy && p.date >= date)) throw new Error('이미 기록된 날짜 이전의 시드 변경입니다. 기존 이력 정정이 필요하므로 자동 변경하지 않습니다');
-      const base = E.FIXED[strategy] ?? (E.isHard(strategy) ? E.hardSeed(sources?.invest,strategy) : strategy === 'pension' ? E.array(sources?.invest?.pension_seeds).reduce((s,e)=>s+Number(e.amount),0) : E.num(sources?.invest?.kstock_seed));
+      const base = E.baseSeed(sources?.invest, strategy, date);
+      if (base === null) throw new Error('시드 원장이 없습니다');
       if (E.seedAt(strategy,date,base,[...db.seedChanges,{strategy,date,amount}]) < 0) throw new Error('시드가 음수가 됩니다');
       const next = structuredClone(db);
       next.seedChanges.push({id:crypto.randomUUID(),strategy,date,amount,note:$('trend-seed-note').value.trim(),recordedAt:new Date().toISOString()});
@@ -210,7 +228,7 @@
     if(!loaded) load();
   });
   const section=document.createElement('div');section.id='tab-trends';section.className='tab-content hidden space-y-3';
-  section.innerHTML=`<div class="trend-card"><h2>전략추이</h2><p>배정 시드 대비 전략이 만든 수익을 기록합니다. 미사용 시드의 외부 운용 수익은 포함하지 않습니다.</p><div class="trend-actions"><button id="trend-load">최신 자료 불러오기</button><button id="trend-save">현재 관측값 기록</button><button id="trend-export">이력 내보내기</button></div><p id="trend-status" role="status" aria-live="polite">전략추이 탭을 열면 이력을 불러옵니다</p><details><summary>기록 전 미리보기</summary><p id="trend-price-note"></p><label class="trend-check"><input type="checkbox" id="trend-include-kr"> 퇴직연금의 보유·가격과 국내주식 입력값도 확인했습니다</label><div id="trend-preview"></div><p>하드 시드 = 누적 매수금. 매도해도 시드는 유지됩니다. 비용이 원장에 없는 전략은 비용 미반영 손익입니다.</p></details></div>
+  section.innerHTML=`<div class="trend-card"><h2>전략추이</h2><p>배정 시드 대비 전략이 만든 수익을 기록합니다. 미사용 시드의 외부 운용 수익은 포함하지 않습니다.</p><div class="trend-actions"><button id="trend-load">최신 자료 불러오기</button><button id="trend-save">현재 관측값 기록</button><button id="trend-export">이력 내보내기</button></div><p id="trend-gist-sync"></p><p id="trend-status" role="status" aria-live="polite">전략추이 탭을 열면 이력을 불러옵니다</p><details><summary>기록 전 미리보기</summary><p id="trend-price-note"></p><label class="trend-check"><input type="checkbox" id="trend-include-kr"> 퇴직연금의 보유·가격과 국내주식 입력값도 확인했습니다</label><div id="trend-preview"></div><p>하드 시드는 원장 기준입니다. 원장이 없는 기존 하드 기록에는 누적 매수금이 적용됩니다. 비용이 원장에 없는 전략은 비용 미반영 손익입니다.</p></details></div>
   <div class="trend-card"><h3>전략별 성과</h3><div class="trend-actions"><select id="trend-strategy" aria-label="전략">${E.STRATEGIES.map(s=>`<option value="${s.id}">${s.name}</option>`).join('')}</select><select id="trend-period" aria-label="조회 기간"><option value="0">전체 기간</option><option value="3">최근 3개월</option><option value="6">최근 6개월</option><option value="12">최근 1년</option></select></div><div id="trend-money-chart"></div><div id="trend-rate-chart"></div><p>기록된 값을 선으로 연결합니다. 기록 사이의 선은 추세를 보여주며, 추정 여부는 기록표에서 확인할 수 있습니다.</p><h3>시드 변경</h3><ul id="trend-events"></ul></div>
   <div class="trend-card"><h3>총자산 추이</h3><div id="trend-total-chart"></div><p>왼쪽 KRW, 오른쪽 USD. 점선 구간은 추정 기록이 포함된 구간입니다. 각 기록일에 저장된 환율 또는 해당 날짜의 공표 환율로 환산합니다. 환율이 비어 있는 날은 총합에 공백으로 표시합니다.</p></div>
   <details class="trend-card"><summary>달러·원화 전략 합산</summary><p>각 합산 기준일 이전의 전략별 최신 기록을 모아 합산합니다. 당일 기록이 없으면 이전 값을 유지하므로 모든 전략을 같은 날 평가한 금액은 아닙니다. 사용한 기록의 날짜와 경과일은 아래 표에서 확인할 수 있습니다. 첫 기록 이전 전략과 기록이 없는 전략은 제외하며 별도로 표시합니다.</p><div id="trend-aggregate-USD"></div><div id="trend-aggregate-KRW"></div></details>
@@ -239,5 +257,6 @@
   };
   $('trend-strategy').onchange=render;$('trend-period').onchange=render;$('trend-seed-form').onsubmit=changeSeed;$('trend-seed-date').value=today();
   $('trend-export').onclick=()=>{const blob=new Blob([JSON.stringify(db,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=E.FILE;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  showGistSync();
   render();
 })();
