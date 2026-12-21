@@ -108,3 +108,9 @@ test('missing old purpose selections cannot silently write a lower new snapshot'
  const {context:c,model,storage,toasts}=setup();model.missingChoices=['account:old'];
  await c.nwRecordHistory();assert.equal(storage.has('networth_history'),false);assert.match(toasts[0][0],/현재 히스토리/);
 });
+
+test('financial formula inputs in a snapshot stay fixed after displayed values change',()=>{
+ const {context:c,model}=setup();model.actual.financialBreakdown={history:400,pension:50,external:50,accountsSum:400};
+ const saved=JSON.parse(JSON.stringify(c.nwBuildHistoryRecord()));model.actual.financialBreakdown.history=999;
+ assert.equal(saved.calculations.financialBreakdown.history,400);
+});

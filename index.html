@@ -3064,7 +3064,7 @@
       totals: { realEstate:m.actual.realEstateTotal, tenantDeposits:m.actual.tenantDepositTotal, loans:m.actual.loanTotal, homeDeposit:m.actual.residenceDeposit },
       sources: { uploadDate:m.snap?.uploadDate || null, apiUpdated:null, partial:!m.snap?.uploadDate, fx:m.fx > 0 ? m.fx : null, actualSource:'history-upload' },
       strategies: m.rows, seedLedger: seeds,
-      calculations: { financialPrincipal:m.principal, strategyReconciliation:m.inventory, cashOverview:m.cashOverview, actualLayerTotal:m.actual.total, financialSnapshotDifference:m.actual.snapDiff },
+      calculations: { financialBreakdown:m.actual.financialBreakdown, financialPrincipal:m.principal, strategyReconciliation:m.inventory, cashOverview:m.cashOverview, actualLayerTotal:m.actual.total, financialSnapshotDifference:m.actual.snapDiff },
       inputs: {
         realEstate:m.properties, loans:m.loans, bonds:m.bonds, homeDeposit:m.homeDeposit,
         virtualLoans:m.virtualLoans, pension:{ ...m.pen, holdings:getPensionHoldings(), seeds:getPensionSeeds() },
@@ -3219,10 +3219,12 @@
       { label:'내 보증금', value:input.homeDeposit?.value ?? 0 }
     ];
     const sources = record.sources || {};
+    const financial = record.calculations?.financialBreakdown;
     return `<div class="mt-2 rounded-lg border border-[#334155] p-2 space-y-2">
       <p class="text-xs font-semibold">${record.date} 스냅샷 상세</p>
-      <p class="text-[10px] text-[#94a3b8]">수동 ${nwEsc(sources.uploadDate || '없음')} · 메리츠 ${nwEsc(sources.apiUpdated || '없음')}${sources.partial ? ' · 일부 자료 미확인' : ''}</p>
+      <p class="text-[10px] text-[#94a3b8]">${sources.actualSource === 'history-upload' ? '히스토리 '+nwEsc(sources.uploadDate || '없음') : '수동 '+nwEsc(sources.uploadDate || '없음')+' · 메리츠 '+nwEsc(sources.apiUpdated || '없음')}${sources.partial ? ' · 일부 자료 미확인' : ''}</p>
       ${amount('총자산',record.totalAssets)}${amount('순자산',record.netWorth)}${amount('금융자산',record.financial)}
+      ${financial ? `<p class="text-xs leading-relaxed">금융자산 = 히스토리 ${nwW(financial.history)} + 퇴직연금 ${nwW(financial.pension)} + 추가 입력 ${nwW(financial.external)}</p>` : ''}
       ${amount('실거주 실제 가용자산',record.residence.actual)}${amount('가상 대출',record.residence.virtual)}
       <details class="text-[11px] text-[#94a3b8]"><summary class="cursor-pointer font-medium">계좌·부동산 순자산·채권·보증금</summary><div class="mt-1 space-y-1">${assets.map(a => amount(nwEsc(a.label),a.value)).join('')}</div></details>
       <details class="text-[11px] text-[#94a3b8]"><summary class="cursor-pointer font-medium">대출·실거주 사용액</summary><div class="mt-1 space-y-1">
@@ -3287,6 +3289,18 @@
           <p class="text-[12px] font-semibold">${principal && principal.total !== null ? nwShort(principal.total + pen.principal) : '원금 미확인'}</p>
           ${principal && principal.unknown.length ? `<p class="text-[9px] text-[#64748b] mt-0.5">미확인: ${principal.unknown.map(nwEsc).join(', ')}${principal.knownTotal !== null ? ' · 확인분 ' + nwShort(principal.knownTotal + pen.principal) : ''}</p>` : ''}
           ${principal && principal.noFx ? '<p class="text-[9px] text-[#64748b] mt-0.5">환율 없음</p>' : ''}</div>
+      </div>
+      <div class="bg-[#0f172a] rounded-lg p-3 mt-2 text-xs space-y-2">
+        <p class="font-semibold text-sm">금융자산 계산 내역</p>
+        <p class="leading-relaxed">히스토리 ${nwW(actual.financialBreakdown.history)} + 퇴직연금 ${nwW(actual.financialBreakdown.pension)} + 추가 입력 ${nwW(actual.financialBreakdown.external)} = <strong>${nwW(actual.financial)}</strong></p>
+        <p class="text-[#94a3b8]">히스토리에는 보유종목과 예수금이 포함됩니다. 전략 탭의 평가액을 다시 더하지 않습니다. 추가 입력은 중복을 제외한 금액입니다.</p>
+        <details><summary class="cursor-pointer text-blue-300">히스토리 계좌별 금액 펼치기 · 계좌 합계 ${nwW(actual.financialBreakdown.accountsSum)}</summary>
+          <div class="space-y-1 mt-2">${actual.accounts.map(a=>`<div class="flex justify-between gap-3"><span>${nwEsc(a.label)}</span><span class="whitespace-nowrap">${nwW(a.total)}</span></div>`).join('')}</div>
+        </details>
+        <details><summary class="cursor-pointer text-blue-300">추가 입력 내역 · 중복 제외 ${reconciliation.excluded.length}건</summary>
+          <div class="space-y-1 mt-2">${reconciliation.included.map(b=>`<div class="flex justify-between gap-3"><span>${nwEsc(b.name || '추가 자산')}${b.pending ? ' · 원천 확인 필요' : ''}</span><span>${nwW(E.num(b.value))}</span></div>`).join('') || '<p class="text-[#94a3b8]">별도로 더한 추가 입력 없음</p>'}</div>
+          ${reconciliation.excluded.map(b=>`<p class="text-[#94a3b8] mt-1">${nwEsc(b.name || '추가 자산')} ${nwW(E.num(b.value))} · 이미 포함되어 제외</p>`).join('')}
+        </details>
       </div>
       ${Math.abs(actual.snapDiff) >= 1 ? `<p class="text-[9px] text-amber-400 mt-1">스냅샷 총자산과 계좌 합계가 ${nwW(actual.snapDiff)} 다릅니다 (막대는 계좌 합계 기준)</p>` : ''}` : '';
 

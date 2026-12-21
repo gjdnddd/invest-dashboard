@@ -218,3 +218,12 @@ test('대기자금 점검: 실제 잔액에서 계좌 안 달러예수금을 빼
   assert.equal(ok.mismatch,false);
   assert.equal(N.reserveCheck({splits:sp,snapshot:null}).ok,false);
 });
+
+test('financial breakdown uses the exact history total plus pension and reviewed external assets',()=>{
+ const history=snap();history.totalAsset=950;
+ const r=N.actualLayer({snapshot:history,pensionValue:100,manualBonds:[{value:50}]});
+ assert.deepEqual(r.financialBreakdown,{history:950,pension:100,external:50,accountsSum:1000});
+ assert.equal(r.financial,1100);
+ assert.equal(r.financial,r.financialBreakdown.history+r.financialBreakdown.pension+r.financialBreakdown.external);
+ assert.equal(r.snapDiff,-50);
+});
