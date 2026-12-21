@@ -34,3 +34,15 @@ test('missing old purpose choices remain visible instead of silently lowering an
   const m=c.nwBuildModel();assert.equal(m.missingChoices.length,1);
   c.renderNetworth(true);assert.match(card.innerHTML,/이전 자료의 선택/);assert.match(card.innerHTML,/새 스냅샷은 기록하지 않습니다/);
 });
+test('retired manual asset checks cannot block a snapshot or add money back into the allocation',()=>{
+  const {c,card,values}=setup(),before=c.nwBuildModel();
+  values.networth_residence_alloc={map:{'bond:deleted':{selected:true,amount:500}},waiting:{'bond:deleted':{selected:true}}};
+  const after=c.nwBuildModel();
+  assert.equal(after.missingChoices.length,0);
+  assert.equal(after.actual.netWorth,before.actual.netWorth);
+  assert.equal(after.residenceAlloc.actual,before.residenceAlloc.actual);
+  assert.equal(after.residenceAlloc.waitingTotal,before.residenceAlloc.waitingTotal);
+  assert.equal(after.residenceAlloc.rows.some(r=>r.id==='bond:deleted'),false);
+  assert.equal(values.networth_residence_alloc.map['bond:deleted'].selected,true);
+  c.renderNetworth(true);assert.doesNotMatch(card.innerHTML,/새 스냅샷은 기록하지 않습니다/);
+});

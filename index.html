@@ -3036,7 +3036,9 @@
     ];
     const present = new Set(residenceAssets.map(a=>a.id));
     const missingChoices = [...new Set([...Object.keys(residenceSelections), ...Object.keys(residenceData.waiting || {})])]
-      .filter(id=>!present.has(id)&&(residenceSelections[id]?.selected || residenceData.waiting?.[id]?.selected));
+      // Deleted or duplicate-excluded manual entries are no longer allocatable assets.
+      // Their leftover checks must not block recording the independently sourced history.
+      .filter(id=>!present.has(id)&&!id.startsWith('bond:')&&(residenceSelections[id]?.selected || residenceData.waiting?.[id]?.selected));
     for(const id of missingChoices) residenceAssets.push({id,label:'이전 자료의 선택 · 원천 확인 필요',value:null,financial:true,source:'현재 히스토리에서 찾을 수 없음'});
     const residenceAlloc = AssetAllocation.allocate(residenceAssets, residenceSelections, residenceData.waiting || {}, virtualLoans, residenceData.financialExtra);
     const cashOverview={ledgerUsd:sumKnown(rows.filter(r=>r.currency==='USD').map(r=>r.ledgerCash)),
