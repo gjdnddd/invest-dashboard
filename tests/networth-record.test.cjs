@@ -96,3 +96,15 @@ test('snapshot preserves purpose checks and source links without rewriting earli
   model.residenceData.waiting['account:test:krw'].amount=999;
   assert.equal(stored.inputs.residenceSelection.waiting['account:test:krw'].amount,50);
 });
+
+test('new snapshots preserve independent reconciliation results and do not store obsolete account assignments',()=>{
+ const {context:c,model}=setup();model.inventory={version:1,rows:[{symbol:'TQQQ',difference:0}]};
+ model.cashOverview={comparable:false,ledgerUsd:100};
+ const record=c.nwBuildHistoryRecord();assert.equal(record.sources.actualSource,'history-upload');
+ assert.equal(record.calculations.strategyReconciliation.rows[0].difference,0);
+ assert.equal(record.inputs.accountMap,undefined);assert.equal(record.calculations.strategyCash,undefined);
+});
+test('missing old purpose selections cannot silently write a lower new snapshot',async()=>{
+ const {context:c,model,storage,toasts}=setup();model.missingChoices=['account:old'];
+ await c.nwRecordHistory();assert.equal(storage.has('networth_history'),false);assert.match(toasts[0][0],/현재 히스토리/);
+});

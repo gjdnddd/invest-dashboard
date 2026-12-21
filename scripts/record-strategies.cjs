@@ -11,6 +11,7 @@ const {E,gist,readText,read,prices,quote,lastFriday,write}=require('./strategy-i
   if(dateArg && target!==lastFriday())throw Error('과거 날짜는 현재 원장으로 기록할 수 없습니다. backfill을 사용하세요');
   const [invest,vr,moomae,original]=await Promise.all([read(g,'invest_data.json'),read(v,'vr_data.json'),read(m,'mumae_data.json'),readText(g,E.FILE)]);
   if (!invest || !vr || !moomae) throw Error('전략 원장 일부가 없습니다');
+  moomae.kis_sheet = await read(g,'kis_sheet.json');
   const db=original===null?E.empty():E.migrateShard(E.validate(JSON.parse(original)),invest);
   // Refuse live snapshots containing trades after the valuation date.
   for(const key of ['tcc_tcore','tcc_tcycle','sc_history','shard_history','thard_history'])if(E.array(invest[key]).some(t=>t.date>p.date))throw Error('평가일 이후 거래가 원장에 있습니다. 과거 리비전으로 기록해야 합니다');

@@ -3,13 +3,13 @@
   'use strict';
   const num=v=>v===null||v===undefined||v===''?null:Number.isFinite(Number(v))?Number(v):null;
   const sum=rows=>rows.reduce((s,r)=>s+(num(r.value)||0),0);
-  const isApi=a=>a.source==='meritz-readonly'||a.source==='meritz-api'||String(a.key).startsWith('meritz-');
+  const isApi=a=>a.source==='meritz-readonly'||a.source==='meritz-api'||String(a.key).startsWith('meritz-')||(a.source==='history-upload'&&!String(a.key).startsWith('__manual__')&&(a.alias||a.name)!=='RIA');
   const name=a=>a.alias||a.name||a.key;
   function accountAssets(snapshot){
     const assets=[];
     for(const a of snapshot?.accounts||[]){
-      const id='account:'+a.key,total=num(a.total),date=isApi(a)?snapshot.apiUpdated||snapshot.date:snapshot.uploadDate||snapshot.date;
-      const parent={id,label:name(a),value:total,financial:true,accountKey:a.key,date,source:isApi(a)?'API':'수동 계좌',kind:'account'};
+      const id='account:'+(a.purposeKey||a.key),total=num(a.total),date=isApi(a)?snapshot.apiUpdated||snapshot.date:snapshot.uploadDate||snapshot.date;
+      const parent={id,label:name(a),value:total,financial:true,accountKey:a.key,date,source:snapshot?.source==='history-upload'?'히스토리':isApi(a)?'API':'수동 계좌',kind:'account'};
       assets.push(parent);
       if(total===null||total<0)continue;
       const holdings=(snapshot.holdings||[]).filter(h=>h.acct===a.key);
@@ -18,7 +18,7 @@
       // Prefer individual holdings only when they reconcile to the account's stock categories.
       if(holdings.length&&Math.abs(holdingTotal-market)<=1){
         const grouped=new Map();
-        for(const h of holdings){const key=String(h.ticker||h.symbol||h.code||h.name),p=grouped.get(key);grouped.set(key,{suffix:'holding:'+encodeURIComponent(key),label:h.name,value:(p?.value||0)+(num(h.ev)||0),kind:'holding'});}
+        for(const h of holdings){const key=String(h.purposeCode||[h.ticker,h.symbol,h.code].find(v=>v&&!['—','-'].includes(v))||h.name),p=grouped.get(key);grouped.set(key,{suffix:'holding:'+encodeURIComponent(key),label:p&&p.label!==h.name?'보유종목 합계':h.name,value:(p?.value||0)+(num(h.ev)||0),kind:'holding'});}
         children.push(...grouped.values());
       }else{
         children.push({suffix:'krstock',label:'국내 보유종목 합계',value:num(a.krStock)||0,kind:'holding'},{suffix:'usstock',label:'미국 보유종목 합계',value:num(a.usStock)||0,kind:'holding'},{suffix:'sgov',label:'SGOV',value:num(a.sgovVal)||0,kind:'holding'});
