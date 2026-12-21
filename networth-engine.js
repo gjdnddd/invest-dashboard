@@ -106,6 +106,7 @@
     return {
       ok: true, residence, invest, cash, total: residence + invest + cash,
       financial, realEstateTotal, residenceDeposit, tenantDepositTotal, loanTotal,
+      financialBreakdown:{history:financialSnap,pension:pensionValue || 0,external:manualFinancial,accountsSum},
       grossAssets: financial + realEstateTotal + residenceDeposit,
       netWorth: financial + realEstateTotal + residenceDeposit - tenantDepositTotal - loanTotal,
       snapDiff, accounts: accts

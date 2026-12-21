@@ -23,6 +23,9 @@ function setup(){
 test('history-based view renders without the removed cash splits or mapping UI',()=>{
   const {c,card}=setup();c.renderNetworth(true);
   assert.match(card.innerHTML,/히스토리 ↔ 전략 대조/);
+  assert.match(card.innerHTML,/금융자산 계산 내역/);
+  assert.match(card.innerHTML,/히스토리 0 \+ 퇴직연금 0 \+ 추가 입력 0 =/);
+  assert.match(card.innerHTML,/히스토리 계좌별 금액 펼치기/);
   assert.match(card.innerHTML,/수량 일치/);
   assert.ok(!/전략 ↔ 계좌 연결|nwSetMap|계좌 미연결/.test(card.innerHTML));
   assert.equal(c.nwBuildModel().fx,1200);
