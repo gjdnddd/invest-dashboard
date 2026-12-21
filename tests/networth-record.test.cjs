@@ -21,7 +21,7 @@ function setup() {
   };
   const storage = new Map(), toasts = [], button = { disabled:false };
   const context = {
-    NetworthHistory:H, Date, AbortController, setTimeout, clearTimeout,
+    AssetPanels:require('../asset-panels.js'),NetworthHistory:H, Date, AbortController, setTimeout, clearTimeout,
     nwBuildModel:() => model,
     seedLedgerData:() => ({ vr:{ initial:10, added:20, seed:999 }, mumae:{ seed:888 } }),
     getPensionHoldings:() => [], getPensionSeeds:() => [],

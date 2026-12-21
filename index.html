@@ -485,17 +485,21 @@
          자산현황 탭
     ══════════════════════════════════ -->
     <div id="tab-assets" class="tab-content hidden space-y-3">
+      <div class="flex justify-end gap-2 sticky top-0 z-10 bg-[#0f172a] py-2">
+        <button onclick="AssetPanels.setAll(document.getElementById('tab-assets'),false)" class="text-xs border border-[#475569] rounded-lg px-3 py-2">모두 접기</button>
+        <button onclick="AssetPanels.setAll(document.getElementById('tab-assets'),true)" class="text-xs border border-[#475569] rounded-lg px-3 py-2">모두 펼치기</button>
+      </div>
       <p class="text-[10px] text-[#94a3b8]" data-invest-gist-sync></p>
-      <details class="bg-[#1e293b] rounded-xl border border-[#334155] px-3 py-2">
+      <details data-asset-panel="current-strategies" onclick="window.AssetPanels?.click(event,this)" ontoggle="window.AssetPanels?.remember(this)" class="bg-[#1e293b] rounded-xl border border-[#334155] px-3 py-2">
         <summary class="text-xs font-medium cursor-pointer">전략별 현재값</summary>
         <div data-current-strategy></div>
       </details>
 
       <!-- 파일 업로드 -->
-      <div class="bg-[#1e293b] rounded-xl border border-[#334155] px-4 py-3">
+      <details data-asset-panel="source-upload" onclick="window.AssetPanels?.click(event,this)" ontoggle="window.AssetPanels?.remember(this)" open class="bg-[#1e293b] rounded-xl border border-[#334155] px-4 py-3"><summary class="cursor-pointer text-sm font-semibold">히스토리 업로드 · API 참고</summary><div class="mt-2">
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0">
-            <p class="text-sm font-bold">자산현황</p>
+
             <p class="text-[10px] text-[#64748b] mt-0.5" id="assets-file-status">메리츠 히스토리 JSON 업로드 필요</p>
           </div>
           <div class="flex items-center gap-1 flex-shrink-0">
@@ -513,7 +517,7 @@
           <label class="block text-[10px] text-[#94a3b8]" for="assets-ria-select">RIA로 표시할 계좌 (선택 사항 · 합계에는 영향 없음)</label>
           <select id="assets-ria-select" onchange="selectRiaAccount(this.value)" class="w-full mt-1 bg-[#0f172a] border border-[#334155] rounded-lg px-2 py-1.5 text-xs text-white"></select>
         </div>
-        <details class="mt-2 border-t border-[#334155] pt-2">
+        <details data-asset-panel="api-settings" onclick="window.AssetPanels?.click(event,this)" ontoggle="window.AssetPanels?.remember(this)" class="mt-2 border-t border-[#334155] pt-2">
           <summary class="cursor-pointer text-xs text-[#94a3b8]">메리츠 조회 설정</summary>
           <label class="block text-[10px] text-[#94a3b8] mt-2" for="meritz-gist-id">전용 Secret Gist 식별자</label>
           <input id="meritz-gist-id" type="password" autocomplete="off" class="w-full mt-1 bg-[#0f172a] border border-[#334155] rounded-lg px-2 py-1.5 text-xs text-white">
@@ -522,7 +526,7 @@
           <button onclick="saveMeritzApiConfig()" class="mt-2 text-xs bg-[#334155] rounded-lg text-white px-3 py-2">설정 저장 및 조회</button>
           <p class="text-[9px] text-[#64748b] mt-1">조회 정보는 이 기기에 저장됩니다.</p>
         </details>
-      </div>
+      </div></details>
 
       <div class="flex justify-end">
         <button id="nw-record-history-btn" onclick="nwRecordHistory()" class="bg-blue-600 text-white px-3 py-2 text-xs rounded-lg font-medium active:opacity-70">스냅샷 기록</button>
@@ -534,10 +538,10 @@
       <div id="assets-content" class="hidden space-y-3">
 
         <!-- 총자산 요약 -->
-        <div class="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden">
+        <details data-asset-panel="history-summary" onclick="window.AssetPanels?.click(event,this)" ontoggle="window.AssetPanels?.remember(this)" open class="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden"><summary class="cursor-pointer text-sm font-semibold">총자산 요약</summary><div class="mt-2">
           <div class="px-4 pt-4 pb-3">
             <div class="flex items-center justify-between mb-3">
-              <span class="text-sm font-bold">총자산 요약</span>
+
               <span class="text-[10px] text-[#94a3b8]" id="assets-date">--</span>
             </div>
             <div class="grid grid-cols-3 gap-2 mb-2">
@@ -565,21 +569,21 @@
               </div>
             </div>
           </div>
-        </div>
+        </div></details>
 
         <!-- 계좌별 현황 -->
-        <div class="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden">
+        <details data-asset-panel="history-accounts" onclick="window.AssetPanels?.click(event,this)" ontoggle="window.AssetPanels?.remember(this)" open class="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden"><summary class="cursor-pointer text-sm font-semibold">계좌별 현황</summary><div class="mt-2">
           <div class="px-4 pt-4 pb-3">
-            <p class="text-sm font-bold mb-3">계좌별 현황</p>
+
             <div id="assets-accounts-list" class="space-y-2"></div>
           </div>
-        </div>
+        </div></details>
 
         <!-- 환율 대응 -->
-        <div class="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden">
+        <details data-asset-panel="exchange-plan" onclick="window.AssetPanels?.click(event,this)" ontoggle="window.AssetPanels?.remember(this)" open class="bg-[#1e293b] rounded-xl border border-[#334155] overflow-hidden"><summary class="cursor-pointer text-sm font-semibold">환율 대응</summary><div class="mt-2">
           <div class="px-4 pt-4 pb-3">
             <div class="flex items-center justify-between mb-3">
-              <span class="text-sm font-bold">환율 대응</span>
+
               <button onclick="withSpin(this, fetchUsdKrwRate)" class="text-xs bg-[#0f172a] text-[#94a3b8] px-2 py-1 rounded-lg border border-[#334155] active:opacity-70"><span class="inline-block">🔄</span> 환율 새로고침</button>
             </div>
             <div class="flex items-center gap-2 mb-3">
@@ -636,7 +640,7 @@
             <div class="space-y-2" id="assets-fx-compare"></div>
             <p class="text-[10px] text-[#64748b] mt-2">※ 정보성 참고용 — 실제 환전·스위칭은 직접 판단·실행. RIA·한국투자증권·크립토/금·은행 계좌는 계산에서 제외. 예약분은 예수금 달러(외화RP)에서 우선 차감</p>
           </div>
-        </div>
+        </div></details>
 
       </div>
 
@@ -1217,6 +1221,7 @@
   <script src="networth-history.js"></script>
   <script src="assets-api.js"></script>
   <script src="history-reconciliation.js"></script>
+  <script src="asset-panels.js"></script>
   <script>
   // ══════════════════════════════════
   // 탭 전환
@@ -2712,7 +2717,7 @@
       const label = a.alias || a.name || a.key;
       const excluded = ASSETS_EXCLUDE_NAMES.includes(label);
       return `
-        <div class="bg-[#0f172a] rounded-lg p-3">
+        <details ${AssetPanels.attrs('history-account:'+a.key,true)} class="bg-[#0f172a] rounded-lg p-3"><summary class="cursor-pointer text-sm font-semibold">${nwEsc(label)}</summary><div class="mt-2">
           <div class="flex items-center justify-between mb-1.5">
             <span class="text-xs font-medium">${nwEsc(label)}</span>
             ${excluded ? '<span class="text-[9px] text-[#64748b] bg-[#1e293b] border border-[#334155] px-1.5 py-0.5 rounded">계산 제외</span>' : ''}
@@ -2726,7 +2731,7 @@
             <div class="flex justify-between"><span class="text-[#64748b]">합계</span><span class="font-medium">${fmtW(a.total || 0)}</span></div>
           </div>
           ${a.source === 'meritz-readonly' && Math.abs(Number(a.componentGap) || 0) >= 1 ? `<p class="text-[9px] text-amber-400 mt-1">총평가액과 세부 항목 합계 차이 ${nwShort(a.componentGap)}</p>` : ''}
-        </div>`;
+        </div></details>`;
     }).join('') : '<p class="text-[10px] text-[#64748b] text-center py-3">계좌 데이터 없음</p>';
 
     // 5분류 현금성 자산 집계 (제외 계좌 빼고, 단기통안채/미국채는 holdings 이름 매칭으로 krwDep에서 분리)
@@ -2845,8 +2850,6 @@
   const NW_COLORS = { residence: '#d97706', invest: '#3b82f6', cash: '#10b981' };  // 다크 표면 #1e293b 대비 검증
   const NW_LABELS = { residence: '실거주', invest: '투자', cash: '현금' };
   const NW_STALE_DAYS = 90;
-  let nwInputsOpen = false;
-  let nwResidenceOpen = false;
   let nwHistoryOpen = false;
   let nwHistoryDetail = null;
   let nwHistoryBusy = false;
@@ -3184,6 +3187,8 @@
       if (state.records.some(r => r.date === record.date) && !confirm(record.date + ' 스냅샷이 이미 있습니다. 덮어쓸까요?')) return;
       nwSaveHistoryState(NetworthHistory.queue(state, record.date, record));
       nwHistoryOpen = true;
+      AssetPanels.set('snapshots',true);
+      AssetPanels.set('snapshot:'+record.date,true);
       nwHistoryDetail = record.date;
       nwHistoryNotice = '이 기기 저장 완료 · Gist 동기화 중';
       renderNetworth();
@@ -3226,14 +3231,14 @@
       ${amount('총자산',record.totalAssets)}${amount('순자산',record.netWorth)}${amount('금융자산',record.financial)}
       ${financial ? `<p class="text-xs leading-relaxed">금융자산 = 히스토리 ${nwW(financial.history)} + 퇴직연금 ${nwW(financial.pension)} + 추가 입력 ${nwW(financial.external)}</p>` : ''}
       ${amount('실거주 실제 가용자산',record.residence.actual)}${amount('가상 대출',record.residence.virtual)}
-      <details class="text-[11px] text-[#94a3b8]"><summary class="cursor-pointer font-medium">계좌·부동산 순자산·채권·보증금</summary><div class="mt-1 space-y-1">${assets.map(a => amount(nwEsc(a.label),a.value)).join('')}</div></details>
-      <details class="text-[11px] text-[#94a3b8]"><summary class="cursor-pointer font-medium">대출·실거주 사용액</summary><div class="mt-1 space-y-1">
+      <details ${AssetPanels.attrs('snapshot:'+record.date+':assets',false)} class="text-[11px] text-[#94a3b8]"><summary class="cursor-pointer font-medium">계좌·부동산 순자산·채권·보증금</summary><div class="mt-1 space-y-1">${assets.map(a => amount(nwEsc(a.label),a.value)).join('')}</div></details>
+      <details ${AssetPanels.attrs('snapshot:'+record.date+':uses',false)} class="text-[11px] text-[#94a3b8]"><summary class="cursor-pointer font-medium">대출·실거주 사용액</summary><div class="mt-1 space-y-1">
         ${(input.loans || []).map(l => amount(nwEsc(l.name || '대출'),l.balance)).join('')}
         ${(input.residenceRows || []).filter(r=>r.selected).map(r=>amount(nwEsc(r.label),r.usable)).join('')}
         ${amount('금융자산 추가 할당',record.residence.financialUsed)}
         ${(input.virtualLoans || []).map(l=>amount(nwEsc(l.name || '가상 대출'),l.value)).join('')}</div></details>
       <p class="text-[11px] font-medium">전략별 기록</p><div class="space-y-1">${strategies}</div>
-      <details class="text-[10px] text-[#94a3b8]"><summary class="cursor-pointer">전체 입력값 및 시드 원장</summary><pre class="whitespace-pre-wrap break-all text-[10px] mt-1">${nwEsc(JSON.stringify({ inputs:record.inputs, seedLedger:record.seedLedger, totals:record.totals, categories:record.categories, calculations:record.calculations }, null, 2))}</pre></details>
+      <details ${AssetPanels.attrs('snapshot:'+record.date+':raw',false)} class="text-[10px] text-[#94a3b8]"><summary class="cursor-pointer">전체 입력값 및 시드 원장</summary><pre class="whitespace-pre-wrap break-all text-[10px] mt-1">${nwEsc(JSON.stringify({ inputs:record.inputs, seedLedger:record.seedLedger, totals:record.totals, categories:record.categories, calculations:record.calculations }, null, 2))}</pre></details>
       </div>`;
   }
   function nwHistoryMarkup() {
@@ -3242,18 +3247,20 @@
     const delta = value => `${value >= 0 ? '+' : ''}${nwShort(value)}`;
     const rows = state.records.map((record,index) => {
       const diff = NetworthHistory.difference(record,state.records[index+1]);
-      return `<div class="rounded-lg bg-[#0f172a] p-2 space-y-1">
-        <div class="flex justify-between items-center gap-2"><span class="text-xs font-semibold">${record.date}${record.sources?.partial ? ' <span class="text-amber-400 text-[9px]">일부 자료</span>' : ''}</span>
-          <div class="flex gap-2"><button onclick="nwToggleHistoryDetail('${record.date}')" class="text-[10px] text-blue-400">${nwHistoryDetail===record.date?'닫기':'열기'}</button><button onclick="nwDeleteHistory('${record.date}')" class="text-[10px] text-red-400">삭제</button></div></div>
-        <p class="text-[11px]">총자산 ${nwW(record.totalAssets)} · 순자산 ${nwW(record.netWorth)}</p>
-        <p class="text-[11px]">실거주 할당 ${nwW(record.residence.total)}</p>
-        ${diff ? `<p class="text-[10px] text-[#94a3b8]">직전 대비 총자산 ${delta(diff.totalAssets)} · 순자산 ${delta(diff.netWorth)} · 실거주 ${delta(diff.residence)}</p>` : ''}
-        ${nwHistoryDetail===record.date ? nwHistoryDetailMarkup(record) : ''}
-      </div>`;
+      return `<details ${AssetPanels.attrs('snapshot:'+record.date,false)} class="rounded-lg bg-[#0f172a] p-3">
+        <summary class="cursor-pointer text-xs font-medium">${record.date} · 순자산 ${nwW(record.netWorth)}${record.sources?.partial?' · 일부 자료':''}</summary>
+        <div class="space-y-2 mt-2">
+          <p class="text-xs">총자산 ${nwW(record.totalAssets)} · 실거주 할당 ${nwW(record.residence.total)}</p>
+          ${diff ? `<p class="text-xs text-[#94a3b8]">직전 대비 총자산 ${delta(diff.totalAssets)} · 순자산 ${delta(diff.netWorth)}</p>` : ''}
+          ${nwHistoryDetailMarkup(record)}
+          <button onclick="nwDeleteHistory('${record.date}')" class="text-xs text-red-400 py-2">이 날짜 기록 삭제</button>
+        </div></details>`;
     }).join('');
-    return `<button onclick="nwHistoryOpen=!nwHistoryOpen;renderNetworth(true)" class="w-full flex justify-between items-center text-xs font-medium py-1"><span>스냅샷 기록 ${state.records.length}건</span><span>${nwHistoryOpen?'▲':'▼'}</span></button>
-      <p class="text-[10px] text-[#94a3b8] mt-1">${nwEsc(nwHistoryNotice || (state.pending.length ? '이 기기 저장 · Gist 동기화 대기' : '날짜별 기록 · 이 기기와 Gist'))}</p>
-      ${nwHistoryOpen ? `<div class="space-y-1.5 mt-2">${rows || '<p class="text-[10px] text-[#64748b]">기록 없음</p>'}<button ${nwHistoryBusy?'disabled':''} onclick="nwSyncHistory()" class="text-[10px] text-blue-400 py-2">기록 동기화</button></div>` : ''}`;
+    return `<details ${AssetPanels.attrs('snapshots',false)}>
+      <summary class="cursor-pointer text-sm font-semibold">스냅샷 기록 ${state.records.length}건</summary>
+      <p class="text-xs text-[#94a3b8] mt-2">${nwEsc(nwHistoryNotice || (state.pending.length ? '이 기기 저장 · Gist 동기화 대기' : '날짜별 기록 · 이 기기와 Gist'))}</p>
+      <div class="space-y-2 mt-2">${rows || '<p class="text-xs text-[#64748b]">기록 없음</p>'}<button ${nwHistoryBusy?'disabled':''} onclick="nwSyncHistory()" class="text-xs text-blue-400 py-2">기록 동기화</button></div>
+    </details>`;
   }
 
   function renderNetworth(force, points) {
@@ -3290,36 +3297,36 @@
           ${principal && principal.unknown.length ? `<p class="text-[9px] text-[#64748b] mt-0.5">미확인: ${principal.unknown.map(nwEsc).join(', ')}${principal.knownTotal !== null ? ' · 확인분 ' + nwShort(principal.knownTotal + pen.principal) : ''}</p>` : ''}
           ${principal && principal.noFx ? '<p class="text-[9px] text-[#64748b] mt-0.5">환율 없음</p>' : ''}</div>
       </div>
-      <div class="bg-[#0f172a] rounded-lg p-3 mt-2 text-xs space-y-2">
-        <p class="font-semibold text-sm">금융자산 계산 내역</p>
+      <details ${AssetPanels.attrs('financial-formula',true)} class="bg-[#0f172a] rounded-lg p-3 mt-2 text-xs space-y-2"><summary class="cursor-pointer text-sm font-semibold">금융자산 계산 내역</summary><div class="mt-2">
+
         <p class="leading-relaxed">히스토리 ${nwW(actual.financialBreakdown.history)} + 퇴직연금 ${nwW(actual.financialBreakdown.pension)} + 추가 입력 ${nwW(actual.financialBreakdown.external)} = <strong>${nwW(actual.financial)}</strong></p>
         <p class="text-[#94a3b8]">히스토리에는 보유종목과 예수금이 포함됩니다. 전략 탭의 평가액을 다시 더하지 않습니다. 추가 입력은 중복을 제외한 금액입니다.</p>
-        <details><summary class="cursor-pointer text-blue-300">히스토리 계좌별 금액 펼치기 · 계좌 합계 ${nwW(actual.financialBreakdown.accountsSum)}</summary>
+        <details ${AssetPanels.attrs('financial-accounts',false)}><summary class="cursor-pointer text-blue-300">히스토리 계좌별 금액 펼치기 · 계좌 합계 ${nwW(actual.financialBreakdown.accountsSum)}</summary>
           <div class="space-y-1 mt-2">${actual.accounts.map(a=>`<div class="flex justify-between gap-3"><span>${nwEsc(a.label)}</span><span class="whitespace-nowrap">${nwW(a.total)}</span></div>`).join('')}</div>
         </details>
-        <details><summary class="cursor-pointer text-blue-300">추가 입력 내역 · 중복 제외 ${reconciliation.excluded.length}건</summary>
+        <details ${AssetPanels.attrs('financial-extras',false)}><summary class="cursor-pointer text-blue-300">추가 입력 내역 · 중복 제외 ${reconciliation.excluded.length}건</summary>
           <div class="space-y-1 mt-2">${reconciliation.included.map(b=>`<div class="flex justify-between gap-3"><span>${nwEsc(b.name || '추가 자산')}${b.pending ? ' · 원천 확인 필요' : ''}</span><span>${nwW(E.num(b.value))}</span></div>`).join('') || '<p class="text-[#94a3b8]">별도로 더한 추가 입력 없음</p>'}</div>
           ${reconciliation.excluded.map(b=>`<p class="text-[#94a3b8] mt-1">${nwEsc(b.name || '추가 자산')} ${nwW(E.num(b.value))} · 이미 포함되어 제외</p>`).join('')}
         </details>
-      </div>
+      </div></details>
       ${Math.abs(actual.snapDiff) >= 1 ? `<p class="text-[9px] text-amber-400 mt-1">스냅샷 총자산과 계좌 합계가 ${nwW(actual.snapDiff)} 다릅니다 (막대는 계좌 합계 기준)</p>` : ''}` : '';
 
     const quantity = v => v === null ? '미확인' : v.toLocaleString('ko-KR')+'주';
     const checkHtml = `<p class="text-xs text-[#94a3b8] mb-2">히스토리 ${nwEsc(inventory.historyDate || '없음')} · 대조일 ${nwEsc(inventory.strategyDate)} · 한투 시트 확인본 ${nwEsc(inventory.kisAsOf || '확인 불가')}</p>
-      ${inventory.rows.map(r=>`<div class="bg-[#0f172a] rounded-lg p-3 mb-2">
+      ${inventory.rows.map(r=>`<details ${AssetPanels.attrs('symbol:'+r.symbol,true)} class="bg-[#0f172a] rounded-lg p-3 mb-2"><summary class="cursor-pointer text-sm font-medium">${r.symbol} · 수량 ${r.status}</summary><div class="mt-2">
         <div class="flex justify-between text-sm"><b>${r.symbol}</b><span class="${r.status==='일치'?'text-emerald-300':'text-amber-300'}">수량 ${r.status}</span></div>
         <p class="text-xs mt-1">히스토리 ${quantity(r.historical)} · 전략 합계 ${quantity(r.strategy)} · 차이 ${quantity(r.difference)}</p>
         <p class="text-xs text-[#94a3b8] mt-1">${r.parts.map(p=>nwEsc(p.name)+' '+quantity(p.quantity)).join(' + ')}</p>
         <p class="text-xs text-[#94a3b8] mt-1">히스토리 평가 ${nwW(r.value)} · 같은 기준 전략 재평가 ${nwW(r.strategyValue)}</p>
-      </div>`).join('')}
+      </div></details>`).join('')}
       <p class="text-xs text-[#94a3b8]">차이 = 전략 합계 − 히스토리입니다. 동일 종목 전체 합계만 대조합니다. 전략 사이 수량 배치·평단·수익률은 별도 장부 기준입니다. 재평가는 히스토리의 종목별 평균 원화 평가단가를 사용합니다.</p>
       <p class="text-xs text-[#94a3b8] mt-1">한투는 인증된 구글시트 확인본이며, 확인본 이후 시트 변경은 자동 반영되지 않습니다.</p>
       <p class="text-xs text-[#94a3b8] mt-1">퇴직연금은 별도 반영 · 국장 탭은 수동 합계여서 종목별 비교 불가 · 기타 보유 ${inventory.otherHoldingCount}행은 이 대조에서 제외</p>
-      <div class="mt-3 text-xs space-y-1"><p class="font-semibold">예수금·대기자금 참고</p>
+      <details ${AssetPanels.attrs('cash-overview',true)} class="mt-3 text-xs space-y-1"><summary class="cursor-pointer text-sm font-semibold">예수금·대기자금 참고</summary><div class="mt-2">
         <p>달러 전략 장부 예수금 합계 ${cashOverview.ledgerUsd === null ? '미확인' : '$'+cashOverview.ledgerUsd.toLocaleString('en-US',{maximumFractionDigits:2})}</p>
         <p>히스토리 원화예수금 ${nwW(cashOverview.historyKrw)} · 외화예수금 원화평가 ${nwW(cashOverview.historyFxKrw)}</p>
         <p>체크한 대기자금 ${nwW(cashOverview.selectedWaiting)}</p>
-        <p class="text-[#94a3b8]">주거용·전략 밖 자금과 대기자산의 범위가 달라 현금 합계는 일치 판정하지 않습니다. 전략별 계좌 안·외부 현금은 추정하지 않습니다.</p></div>`;
+        <p class="text-[#94a3b8]">주거용·전략 밖 자금과 대기자산의 범위가 달라 현금 합계는 일치 판정하지 않습니다. 전략별 계좌 안·외부 현금은 추정하지 않습니다.</p></div></details>`;
 
     // ── 전략 표
     const tblRows = rows.map((r, i) => {
@@ -3327,14 +3334,14 @@
       const cashLine = r.ledgerCash === null || r.ledgerCash === undefined
         ? '<span class="text-[#64748b]">장부 예수금 미확인</span>'
         : `장부 예수금 ${nwShort(r.ledgerCashKrw)}${usd(r.ledgerCash)}`;
-      return `<div class="bg-[#0f172a] rounded-lg p-2.5">
+      return `<details ${AssetPanels.attrs('strategy:'+r.id,true)} class="bg-[#0f172a] rounded-lg p-2.5"><summary class="cursor-pointer text-sm font-semibold">${nwEsc(r.name)}</summary><div class="mt-2">
         <div class="flex justify-between text-[11px] mb-1"><span class="font-medium">${nwEsc(r.name)}</span><span class="text-[#64748b]" title="시드${usd(r.seed)}">시드 ${nwShort(r.seedKrw)}</span></div>
         <div class="grid grid-cols-2 gap-x-3 text-[10px]">
           <div class="flex justify-between"><span class="text-[#64748b]">평가 기준</span><span title="${nwW(r.evalKrw)}${usd(r.evalValue)}">${nwShort(r.evalKrw)}</span></div>
           <div class="flex justify-between"><span class="text-[#64748b]">원금 기준</span><span title="${nwW(r.principalKrw)}${usd(r.principal)}">${nwShort(r.principalKrw)}</span></div>
         </div>
         <p class="text-[10px] text-[#94a3b8] mt-1">${cashLine}</p>
-        ${r.note ? `<p class="text-[9px] text-[#64748b] mt-0.5">${nwEsc(r.note)}</p>` : ''}</div>`;
+        ${r.note ? `<p class="text-[9px] text-[#64748b] mt-0.5">${nwEsc(r.note)}</p>` : ''}</div></details>`;
     }).join('');
 
     // ── 입력 칸
@@ -3342,7 +3349,7 @@
     const today = new Date().toISOString().slice(0, 10);
     const reOpts = sel => `<option value="">연결 없음</option>` + re.map(r => `<option value="${r.id}" ${sel === r.id ? 'selected' : ''}>${nwEsc(r.name)}</option>`).join('');
     const loanRow = l => `
-      <div class="bg-[#0f172a] rounded-lg p-2 space-y-1 border border-[#334155]">
+      <details ${AssetPanels.attrs('loan:'+l.id,true)} class="bg-[#0f172a] rounded-lg p-2 space-y-1 border border-[#334155]"><summary class="cursor-pointer text-sm font-medium">${nwEsc(l.name || '대출')}</summary><div class="mt-2">
         <div class="flex gap-1">
           <input class="${inCls}" value="${nwEsc(l.name)}" aria-label="대출 이름" onchange="nwEdit('networth_loans','${l.id}','name',this.value)">
           <select class="${inCls} !w-28" aria-label="연결된 부동산" onchange="nwEdit('networth_loans','${l.id}','linkId',this.value)">${reOpts(l.linkId)}</select>
@@ -3352,9 +3359,9 @@
           <input type="number" min="0" class="${inCls}" value="${Number(l.balance) || ''}" aria-label="대출 잔액(원)" placeholder="잔액(원)" onchange="nwEdit('networth_loans','${l.id}','balance',this.value)">
           <input type="date" class="${inCls} !w-32" value="${nwEsc(l.date)}" onchange="nwEdit('networth_loans','${l.id}','date',this.value)">
         </div>
-        <p class="text-[9px]">${nwUpdated(l.updated)}</p></div>`;
+        <p class="text-[9px]">${nwUpdated(l.updated)}</p></div></details>`;
     const reList = properties.map(r => `
-      <div class="bg-[#0f172a] rounded-lg p-2 space-y-1">
+      <details ${AssetPanels.attrs('property:'+r.id,true)} class="bg-[#0f172a] rounded-lg p-2 space-y-1"><summary class="cursor-pointer text-sm font-semibold">${nwEsc(r.name || '부동산')}</summary><div class="mt-2">
         <div class="flex gap-1">
           <input class="${inCls}" value="${nwEsc(r.name)}" onchange="nwEdit('networth_realestate','${r.id}','name',this.value)">
           <select class="${inCls} !w-24" onchange="nwEdit('networth_realestate','${r.id}','kind',this.value)">
@@ -3383,10 +3390,10 @@
           <div class="flex justify-between"><span class="text-[#94a3b8]">매도 후 손에 쥐는 금액</span><span class="font-semibold">${nwW(r.proceeds)}</span></div>
           <p class="text-[9px] text-[#64748b]">매가 ${nwShort(r.value)} − 전세 ${nwShort(r.tenantDeposit)} − 대출 ${nwShort(r.linkedLoans)} − 매도 비용 ${nwShort(r.saleCost)}</p>
         </div>
-        <p class="text-[9px]">${nwUpdated(r.updated)}</p></div>`).join('');
+        <p class="text-[9px]">${nwUpdated(r.updated)}</p></div></details>`).join('');
     const loanList = loans.filter(l => !re.some(r => r.id === l.linkId)).map(loanRow).join('');
     const bondList = reconciliation.rows.map(b => `
-      <div class="bg-[#0f172a] rounded-lg p-2 space-y-1">
+      <details ${AssetPanels.attrs('extra:'+b.id,true)} class="bg-[#0f172a] rounded-lg p-2 space-y-1"><summary class="cursor-pointer text-sm font-semibold">${nwEsc(b.name || '추가 자산')}</summary><div class="mt-2">
         <div class="flex gap-1">
           <input class="${inCls}" value="${nwEsc(b.name)}" onchange="nwEdit('networth_bonds','${b.id}','name',this.value)">
           <button onclick="nwRemove('networth_bonds','${b.id}')" class="text-[10px] text-red-400 px-1 whitespace-nowrap flex-shrink-0">삭제</button>
@@ -3404,10 +3411,10 @@
           </select>
         </label>
         <p class="text-xs ${b.pending?'text-amber-300':'text-[#94a3b8]'}">${!b.included?'중복 합산 제외'+(b.referenceLabel?' · '+nwEsc(b.referenceLabel):''):b.pending?'원천 확인 전 잠정 합산 · 확인 후 새 스냅샷을 기록하세요':'외부 자산으로 한 번 합산'}${b.automatic?' · 기존 이름에서 원천 확인':''}</p>
-        <p class="text-[9px]">${nwUpdated(b.updated)}</p></div>`).join('');
+        <p class="text-[9px]">${nwUpdated(b.updated)}</p></div></details>`).join('');
     const residenceRows = residenceAlloc.rows.map(r => {
       const context = (r.parentId ? residenceAssets.find(a=>a.id===r.parentId)?.label+' · ' : '')+r.label;
-      return `<div class="bg-[#0f172a] rounded-lg p-3 space-y-2 ${r.parentId?'ml-3 border-l-2 border-[#475569]':'border border-[#334155]'}">
+      return `<details ${AssetPanels.attrs('purpose:'+r.id,true)} class="bg-[#0f172a] rounded-lg p-3 space-y-2 ${r.parentId?'ml-3 border-l-2 border-[#475569]':'border border-[#334155]'}"><summary class="cursor-pointer text-sm font-semibold">${nwEsc(r.label)}</summary><div class="mt-2">
         <div class="flex justify-between gap-2 text-sm"><span>${nwEsc(r.label)}${r.kind==='account'?' · 전체':''}</span><span class="font-medium whitespace-nowrap">${nwW(r.available)}</span></div>
         ${r.source||r.date?`<p class="text-xs text-[#94a3b8]">${nwEsc(r.source||'')} ${nwEsc(r.date||'')}</p>`:''}
         ${r.detailUnavailable?`<p class="text-xs text-amber-300">${nwEsc(r.detailNote)}</p>`:''}
@@ -3421,46 +3428,46 @@
           ${r.allowCosts ? `<label class="text-[10px] text-[#94a3b8]">예상 세금·비용(원)</label><input type="number" min="0" class="${inCls}" data-nw-id="${nwEsc(r.id)}" value="${r.cost || ''}" placeholder="선택" onchange="nwSetResidence(this.dataset.nwId,'cost',this.value)">` : ''}
           <p class="text-xs text-[#94a3b8]">실거주 반영 ${r.available === null ? '자료 없음' : nwW(r.usable)}</p>` : ''}
         ${r.waitingSelected?`<label class="block text-xs text-[#94a3b8]">대기자금 금액(원)</label><input type="number" min="0" class="${inCls}" data-nw-id="${nwEsc(r.id)}" value="${r.waitingRequested??''}" placeholder="실거주 사용 후 남은 전액" onchange="nwSetWaitingAmount(this.dataset.nwId,this.value)"><p class="text-xs text-[#94a3b8]">대기자금 반영 ${nwW(r.waitingAmount)} · 실거주 사용액을 뺀 잔액까지만 반영</p>`:''}
-      </div>`;
+      </div></details>`;
     }).join('');
     const virtualList = virtualLoans.map(l => `
-      <div class="rounded-lg p-2 border border-dashed border-amber-400 space-y-1">
+      <details ${AssetPanels.attrs('virtual:'+l.id,true)} class="rounded-lg p-2 border border-dashed border-amber-400 space-y-1"><summary class="cursor-pointer text-sm font-semibold">${nwEsc(l.name || '가상 대출')}</summary><div class="mt-2">
         <div class="flex gap-1"><input class="${inCls}" value="${nwEsc(l.name)}" aria-label="가상 대출 이름" onchange="nwEdit('networth_virtual','${l.id}','name',this.value)">
           <button onclick="nwRemove('networth_virtual','${l.id}')" class="text-[10px] text-red-400 px-1">삭제</button></div>
         <input type="number" min="0" class="${inCls}" value="${E.num(l.value) ?? ''}" placeholder="빌릴 금액(원)" onchange="nwEdit('networth_virtual','${l.id}','value',this.value)">
         <p class="text-[10px] text-amber-400">갚을 돈 · 순자산 제외</p>
-      </div>`).join('');
+      </div></details>`).join('');
 
     const inputs = `
       <div class="px-4 py-3 bg-[#0a1120] space-y-4">
-        <div>
-          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">부동산 (매가 · 전세보증금 · 연결 대출)</p>
+        <details ${AssetPanels.attrs('properties',true)}><summary class="cursor-pointer text-sm font-semibold">부동산 (매가 · 전세보증금 · 연결 대출)</summary><div class="mt-2">
+
           <div class="space-y-1.5">${reList || '<p class="text-[10px] text-[#64748b]">부동산 없음</p>'}</div>
           <button onclick="nwAdd('networth_realestate',{name:'새 부동산',kind:'invest',value:0,tenantDeposit:0,saleCost:0,date:'${today}'})" class="mt-1.5 text-[10px] bg-[#334155] text-white px-2 py-1 rounded active:opacity-70">+ 부동산 추가</button>
-        </div>
-        <div>
-          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">기타 대출 (연결되지 않은 대출)</p>
+        </div></details>
+        <details ${AssetPanels.attrs('loans',true)}><summary class="cursor-pointer text-sm font-semibold">기타 대출 (연결되지 않은 대출)</summary><div class="mt-2">
+
           <div class="space-y-1.5">${loanList || '<p class="text-[10px] text-[#64748b]">기타 대출 없음</p>'}</div>
           <button onclick="nwAdd('networth_loans',{name:'새 대출',linkId:'',balance:0,date:'${today}'})" class="mt-1.5 text-[10px] bg-[#334155] text-white px-2 py-1 rounded active:opacity-70">+ 대출 추가</button>
           <p class="text-[9px] text-[#64748b] mt-1">부동산을 선택하면 해당 부동산 카드로 이동합니다. 연결 없는 대출은 현금에서 뺍니다.</p>
-        </div>
-        <div>
-          <p class="text-sm text-[#cbd5e1] font-medium mb-1.5">추가 입력 자산 · 계좌 포함 여부 확인</p>
+        </div></details>
+        <details ${AssetPanels.attrs('extra-assets',true)}><summary class="cursor-pointer text-sm font-semibold">추가 입력 자산 · 계좌 포함 여부 확인</summary><div class="mt-2">
+
           <div class="space-y-1.5">${bondList || '<p class="text-[10px] text-[#64748b]">직접 입력한 채권·예금 없음</p>'}</div>
           <button onclick="nwAdd('networth_bonds',{name:'새 외부 자산',value:0,date:'${today}',sourceType:'external'})" class="mt-1.5 text-sm bg-[#334155] text-white px-3 py-2 rounded active:opacity-70">외부 자산 추가</button>
-        </div>
+        </div></details>
         <p class="text-[9px] text-[#64748b]">입력값은 이 기기와 Gist(invest_data.json)에만 저장됩니다.</p>
       </div>`;
 
     card.innerHTML = `
-      <div class="px-4 pt-4 pb-3">
+      <details ${AssetPanels.attrs('networth-summary',true)} class="px-4 pt-4 pb-3"><summary class="cursor-pointer text-sm font-semibold">총자산 지도</summary><div class="mt-2">
         <div class="flex items-center justify-between mb-2">
-          <span class="text-sm font-bold">총자산 지도</span>
+
           <span class="text-[10px] text-[#94a3b8]">${snap ? nwEsc(snap.date) + ' 스냅샷' : '스냅샷 없음'} · 환율 ${fx > 0 ? fx.toLocaleString('ko-KR') : '없음'}</span>
         </div>
         ${snap && !snap.uploadDate ? '<p class="text-[10px] text-amber-400 mb-1">자료 일부 미확인 · 현재 확인된 자산 합계</p>' : ''}
         ${reconciliation.excluded.length?`<p class="text-sm text-emerald-300 my-2">중복 입력 ${reconciliation.excluded.length}건 · ${nwW(reconciliation.excludedTotal)} 제외</p>`:''}
-        ${reconciliation.unresolved.length?`<div class="text-sm text-amber-300 my-2"><p>원천 미확인 · 현재는 잠정 합계입니다: ${reconciliation.unresolved.map(b=>nwEsc(b.name)).join(', ')}</p><button class="underline mt-1" onclick="nwInputsOpen=true;renderNetworth(true)">추가 입력의 계좌 포함 여부 확인</button></div>`:''}
+        ${reconciliation.unresolved.length?`<div class="text-sm text-amber-300 my-2"><p>원천 미확인 · 현재는 잠정 합계입니다: ${reconciliation.unresolved.map(b=>nwEsc(b.name)).join(', ')}</p><button class="underline mt-1" onclick="AssetPanels.set('manual-inputs',true);renderNetworth(true)">추가 입력의 계좌 포함 여부 확인</button></div>`:''}
         ${missingChoices.length?`<p class="text-sm text-amber-300 my-2">이전 자료의 용도 선택 ${missingChoices.length}건을 현재 히스토리에서 찾지 못했습니다. 아래 실거주·대기자금 선택에서 확인 전까지 새 스냅샷은 기록하지 않습니다.</p>`:''}
         <p class="text-[10px] text-[#64748b]">총자산</p>
         <p class="text-[22px] font-bold leading-tight mb-2">${actual.ok ? nwW(actual.grossAssets) : '자료 없음'}</p>
@@ -3471,15 +3478,15 @@
         <div class="grid grid-cols-3 gap-2 mt-2">${tile('residence', actual.residence)}${tile('invest', actual.invest)}${tile('cash', actual.cash)}</div>
         <p class="text-[10px] text-[#94a3b8] mt-2">비고: 반환할 전세보증금 ${nwW(depositTotal)} · ${loanNote}</p>
         ${reality}
-      </div>
+      </div></details>
       <div class="px-4 py-3 border-t border-[#334155]">
         ${nwHistoryMarkup()}
       </div>
-      <div class="px-4 py-3 border-t border-[#334155]">
-        <p class="text-xs font-bold mb-2">히스토리 ↔ 전략 대조</p>
+      <details ${AssetPanels.attrs('reconciliation',true)} class="px-4 py-3 border-t border-[#334155]"><summary class="cursor-pointer text-sm font-semibold">히스토리 ↔ 전략 대조</summary><div class="mt-2">
+
         ${checkHtml}
-      </div>
-      <div class="px-4 py-3 border-t border-[#334155]">
+      </div></details>
+      <details ${AssetPanels.attrs('allocation',true)} class="px-4 py-3 border-t border-[#334155]"><summary class="cursor-pointer text-sm font-semibold">실거주 · 대기자금 · 배정</summary><div class="mt-2">
         <div class="flex items-center justify-between mb-2">
           <span class="text-xs font-bold">세 층 막대</span>
           <span class="text-[10px] text-[#94a3b8]">점선 = 가상 대출</span>
@@ -3492,16 +3499,17 @@
           <div class="bg-[#0f172a] rounded-lg p-2.5"><p class="text-[10px] text-[#94a3b8]">실거주 실제 가용자산</p><p class="font-semibold text-sm">${nwW(residenceAlloc.actual)}</p></div>
           <div class="bg-[#0f172a] rounded-lg p-2.5 border border-dashed border-amber-400"><p class="text-[10px] text-[#94a3b8]">가상 대출 (갚을 돈)</p><p class="font-semibold text-sm">${nwW(residenceAlloc.virtual)}</p></div>
         </div>
-        <div class="bg-[#0f172a] rounded-lg p-3 mt-2"><p class="text-sm text-[#94a3b8]">체크한 대기자금</p><p class="font-semibold">${nwW(residenceAlloc.waitingTotal)}</p><p class="text-xs text-[#94a3b8] mt-1">용도 배정만 집계합니다. 체크를 바꿔도 총자산은 늘어나지 않습니다.</p></div>
-        <div class="bg-[#0f172a] rounded-lg p-2.5 mt-2">
+        <details ${AssetPanels.attrs('waiting-total',true)} class="bg-[#0f172a] rounded-lg p-3 mt-2"><summary class="cursor-pointer text-sm font-medium">체크한 대기자금</summary><div class="mt-2"><p class="text-sm text-[#94a3b8]">체크한 대기자금</p><p class="font-semibold">${nwW(residenceAlloc.waitingTotal)}</p><p class="text-xs text-[#94a3b8] mt-1">용도 배정만 집계합니다. 체크를 바꿔도 총자산은 늘어나지 않습니다.</p></div></details>
+        <details ${AssetPanels.attrs('residence-extra',true)} class="bg-[#0f172a] rounded-lg p-2.5 mt-2"><summary class="cursor-pointer text-sm font-medium">금융자산에서 추가할 실거주 금액</summary><div class="mt-2">
           <label for="nw-financial-extra" class="text-[11px] text-[#94a3b8] font-medium">금융자산에서 추가할 실거주 금액(원)</label>
           <input id="nw-financial-extra" type="number" min="0" class="${inCls} mt-1" value="${residenceAlloc.financialRequested ?? ''}" placeholder="원" onchange="nwSetResidenceExtra(this.value)">
           <p class="text-[10px] text-[#94a3b8] mt-1">추가 가능 ${nwW(residenceAlloc.financialRemaining)} · 실거주 할당 반영 ${nwW(residenceAlloc.financialUsed)}</p>
           <p class="text-[9px] text-[#64748b] mt-0.5">아래에서 이미 선택한 금융자산은 추가 가능액에서 차감합니다.</p>
           ${residenceAlloc.financialRequested > residenceAlloc.financialUsed ? '<p class="text-[10px] text-amber-400 mt-1">요청한 금액 중 확인된 잔여 금융자산까지만 반영됩니다.</p>' : ''}
-        </div>
-        <button onclick="nwResidenceOpen=!nwResidenceOpen;renderNetworth(true)" class="w-full flex justify-between text-sm border border-[#334155] rounded-lg px-3 py-2 mt-2 active:opacity-70"><span>계좌·세부항목 체크로 용도 관리</span><span>${nwResidenceOpen ? '▲' : '▼'}</span></button>
-        ${nwResidenceOpen ? `<div class="space-y-3 mt-3">
+        </div></details>
+        <details ${AssetPanels.attrs('purposes',false)} class="mt-2 border border-[#334155] rounded-lg p-3">
+          <summary class="cursor-pointer text-sm font-medium">계좌·세부항목 체크로 용도 관리</summary>
+          <div class="space-y-3 mt-3">
         <div>
           <label class="text-[10px] text-[#94a3b8] font-medium">지금 사는 집 보증금 (이사 때 돌려받을 돈)</label>
           <input type="number" min="0" class="${inCls} mt-1" value="${E.num(homeDeposit.value) ?? ''}" placeholder="0" onchange="nwSetHomeDeposit(this.value)">
@@ -3513,16 +3521,16 @@
           <div class="space-y-1.5">${virtualList}</div>
           <button onclick="nwAdd('networth_virtual',{name:'새 가상 대출',value:0})" class="mt-1.5 text-[10px] bg-[#334155] text-white px-2 py-1 rounded active:opacity-70">+ 가상 대출 추가</button>
         </div>
-        </div>` : ''}
-      </div>
-      <div class="px-4 py-3 border-t border-[#334155]">
+        </div></details>
+      </div></details>
+      <details ${AssetPanels.attrs('strategy-ledgers',true)} class="px-4 py-3 border-t border-[#334155]"><summary class="cursor-pointer text-sm font-semibold">전략 장부 현황</summary><div class="mt-2">
         <p class="text-xs font-bold mb-2">전략 장부 현황 (현재 시세 · 원화 환산)</p>
         <div class="space-y-1.5">${tblRows}</div>
-      </div>
-      <button onclick="nwInputsOpen=!nwInputsOpen;renderNetworth(true)" class="w-full px-4 py-2 text-xs text-[#64748b] border-t border-[#334155] flex items-center justify-between active:opacity-70">
-        <span>부동산 · 대출 · 추가 자산 입력</span><span>${nwInputsOpen ? '▲' : '▼'}</span>
-      </button>
-      ${nwInputsOpen ? `<div class="border-t border-[#334155]">${inputs}</div>` : ''}`;
+      </div></details>
+      <details ${AssetPanels.attrs('manual-inputs',false)} class="border-t border-[#334155]">
+        <summary class="cursor-pointer px-4 py-3 text-sm font-medium">부동산 · 대출 · 추가 자산 입력</summary>
+        ${inputs}
+      </details>`;
   }
 
   function nwList(key) { return nwGet(key, { items: [] }).items || []; }
@@ -4924,6 +4932,7 @@ function doGet(e) {
     renderPensionTab();
     renderKstockTab();
     renderOverviewConfig();
+    AssetPanels.restore(document.getElementById('tab-assets'));
     loadAssetsSnapshot();
     renderAssetsTab();
     loadMeritzApiConfig();

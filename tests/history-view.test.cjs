@@ -5,7 +5,7 @@ const html=fs.readFileSync(require('node:path').join(__dirname,'../index.html'),
 function between(start,end){return html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));}
 function setup(){
   const values={},card={innerHTML:'',contains:()=>false};
-  const c={NetworthEngine:E,AssetAllocation:A,HistoryReconciliation:R,window:{NetworthEngine:E},
+  const c={AssetPanels:require('../asset-panels.js'),NetworthEngine:E,AssetAllocation:A,HistoryReconciliation:R,window:{NetworthEngine:E},
     assetsSnapshot:{date:'2026-01-05',uploadDate:'2026-01-05',fxRate:1200,accounts:[],holdings:[]},
     localLedgerInputs:()=>({tcc_tcore:[],tcc_tcycle:[],sc_history:[],shard_history:[],thard_history:[]}),
     vrGistData:{vr_shares:0},mumaeGistData:{portfolios:[],kis_sheet:{version:1,records:[{asOf:'2026-01-05',quantity:0,average:0,cash:0}]}},
@@ -48,4 +48,24 @@ test('retired manual asset checks cannot block a snapshot or add money back into
   assert.equal(after.residenceAlloc.rows.some(r=>r.id==='bond:deleted'),false);
   assert.equal(values.networth_residence_alloc.map['bond:deleted'].selected,true);
   c.renderNetworth(true);assert.doesNotMatch(card.innerHTML,/새 스냅샷은 기록하지 않습니다/);
+});
+
+test('populated asset sections keep valid nested fold markup and mounted editor inputs',()=>{
+ const {c,card,values}=setup();
+ c.nwList=k=>values[k]?.items||[];
+ values.networth_realestate={items:[{id:'p',name:'home',kind:'home',value:1000}]};
+ values.networth_loans={items:[{id:'l',name:'loan',linkId:'p',balance:100},{id:'l2',name:'other',balance:50}]};
+ values.networth_virtual={items:[{id:'v',name:'virtual',value:100}]};
+ values.networth_bonds={items:[{id:'b',name:'external',value:100,sourceType:'external'}]};
+ c.renderNetworth(true);
+ const stack=[];
+ for(const token of card.innerHTML.matchAll(/<\/?(?:details|summary|div)\b[^>]*>/g)){
+  const name=token[0].match(/^<\/?(\w+)/)[1];
+  if(token[0].startsWith('</'))assert.equal(stack.pop(),name,token[0]);else stack.push(name);
+ }
+ assert.equal(stack.length,0);
+ assert.match(card.innerHTML,/data-asset-panel="manual-inputs"/);
+ assert.match(card.innerHTML,/data-asset-panel="purposes"/);
+ assert.match(card.innerHTML,/nwEdit\('networth_realestate'/);
+ assert.match(card.innerHTML,/data-asset-panel="property:p"/);
 });
