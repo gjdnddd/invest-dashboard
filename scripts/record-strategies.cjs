@@ -30,5 +30,7 @@ const {E,gist,readText,read,prices,quote,lastFriday,write}=require('./strategy-i
   if(incomplete.length)throw Error('계산 불가 전략: '+incomplete.join(', '));
   if(publish)await write(next,original);
   else {const out=args.indexOf('--out');if(out>=0)fs.writeFileSync(args[out+1],JSON.stringify(next,null,2));}
-  console.log(JSON.stringify({mode:publish?'saved':'dry-run',date:p.date,added:fresh.length,strategies:points.map(p=>({strategy:p.strategy,seed:p.seed,profit:p.profit,rate:p.rate})),manualInput:'퇴직연금·국내주식은 기준일을 확인한 후 대시보드에서 기록'},null,2));
+  // Actions logs are public. Financial amounts stay in the private Gist.
+  const strategies=publish?points.map(p=>p.strategy):points.map(p=>({strategy:p.strategy,seed:p.seed,profit:p.profit,rate:p.rate}));
+  console.log(JSON.stringify({mode:publish?'saved':'dry-run',date:p.date,added:fresh.length,strategies,manualInput:'퇴직연금·국내주식은 기준일을 확인한 후 대시보드에서 기록'},null,2));
 })().catch(e=>{console.error(e.message);process.exitCode=1;});
