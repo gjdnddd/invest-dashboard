@@ -1,0 +1,36 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const E=require('../networth-engine.js'),A=require('../asset-allocation.js'),R=require('../history-reconciliation.js');
+const html=fs.readFileSync(require('node:path').join(__dirname,'../index.html'),'utf8');
+function between(start,end){return html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));}
+function setup(){
+  const values={},card={innerHTML:'',contains:()=>false};
+  const c={NetworthEngine:E,AssetAllocation:A,HistoryReconciliation:R,window:{NetworthEngine:E},
+    assetsSnapshot:{date:'2026-01-05',uploadDate:'2026-01-05',fxRate:1200,accounts:[],holdings:[]},
+    localLedgerInputs:()=>({tcc_tcore:[],tcc_tcycle:[],sc_history:[],shard_history:[],thard_history:[]}),
+    vrGistData:{vr_shares:0},mumaeGistData:{portfolios:[],kis_sheet:{version:1,records:[{asOf:'2026-01-05',quantity:0,average:0,cash:0}]}},
+    currentStrategyDate:()=> '2026-01-06',getUsdKrwRate:()=>1400,
+    nwGet:(k,d)=>values[k]??d,nwList:()=>[],sumKnown:a=>a.every(Number.isFinite)?a.reduce((s,v)=>s+v,0):null,
+    nwStrategyRows:()=>[{id:'pension',name:'퇴직연금',currency:'KRW',evalValue:0,principal:0,ledgerCash:0}],
+    document:{getElementById:()=>card,activeElement:null},nwInputsOpen:true,nwResidenceOpen:true,
+    nwPending:false,NW_COLORS:{},NW_LABELS:{},nwW:v=>v==null?'자료 없음':String(v),nwShort:v=>v==null?'자료 없음':String(v),
+    nwEsc:v=>String(v??'').replace(/</g,'&lt;'),nwUpdated:()=>'',nwBar:()=>'',nwHistoryMarkup:()=>''};
+  vm.createContext(c);
+  vm.runInContext(between('  function nwBuildModel(', '  function nwBuildHistoryRecord('),c);
+  vm.runInContext(between('  function renderNetworth(', '  function nwList('),c);
+  return {c,card,values};
+}
+test('history-based view renders without the removed cash splits or mapping UI',()=>{
+  const {c,card}=setup();c.renderNetworth(true);
+  assert.match(card.innerHTML,/히스토리 ↔ 전략 대조/);
+  assert.match(card.innerHTML,/수량 일치/);
+  assert.ok(!/전략 ↔ 계좌 연결|nwSetMap|계좌 미연결/.test(card.innerHTML));
+  assert.equal(c.nwBuildModel().fx,1200);
+  c.assetsSnapshot=null;c.renderNetworth(true);
+  assert.match(card.innerHTML,/비교 불가/);
+});
+test('missing old purpose choices remain visible instead of silently lowering an allocation',()=>{
+  const {c,card,values}=setup();values.networth_residence_alloc={map:{'account:old':{selected:true}}};
+  const m=c.nwBuildModel();assert.equal(m.missingChoices.length,1);
+  c.renderNetworth(true);assert.match(card.innerHTML,/이전 자료의 선택/);assert.match(card.innerHTML,/새 스냅샷은 기록하지 않습니다/);
+});

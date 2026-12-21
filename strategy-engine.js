@@ -174,6 +174,23 @@
   }
 
   function kisMoomaePosition(moomae, date, prices) {
+    // An explicitly connected sheet never falls back to an old wash copy.
+    if (Object.hasOwn(moomae || {}, 'kis_sheet')) {
+      const sheet = moomae.kis_sheet;
+      const row = sheet?.version === 1 ? array(sheet.records).filter(r =>
+        dateOnly(r.asOf) && dateOnly(r.valuationDate || r.asOf) && dateOnly(r.valuationDate || r.asOf) <= date)
+        .sort((a,b)=>(a.recordedAt || a.asOf).localeCompare(b.recordedAt || b.asOf)).at(-1) : null;
+      const quantity = num(row?.quantity), average = num(row?.average), cash = num(row?.cash);
+      const valid = quantity !== null && quantity >= 0 && cash !== null && cash >= 0 && (quantity === 0 || average > 0);
+      const cost = valid ? quantity * (average || 0) : null;
+      const price = num(prices.SOXL);
+      const equity = !valid ? null : quantity === 0 ? 0 : price > 0 ? quantity * price : null;
+      return {seed:KIS_MOOMAE_SEED, asOf:valid ? dateOnly(row.asOf) : null,
+        quantity:valid ? quantity : null, average:valid ? average : null, cost, equity,
+        cash:valid ? cash : null, realized:valid ? num(row.realized) : null,
+        unrealized:cost === null || equity === null ? null : equity-cost,
+        postWash:true, source:'google-sheet', checkedAt:sheet?.checkedAt || null};
+    }
     const wash = moomae?.seed_flow?.wash_snapshot, lot = wash?.kis;
     const after = dateOnly(lot?.now_date);
     const before = dateOnly(wash?.date);
@@ -245,9 +262,9 @@
     const position = kisMoomaePosition(moomae, asOf, prices);
     const ledger = moomae?.seed_flow?.wash_snapshot?.kis;
     // KIS realized P/L requires the broker's adjusted basis for the sold lot.
-    let kisRealized = null;
-    let kisComplete = ledger?.sales_complete === true && Array.isArray(ledger.sales);
-    for (const sale of array(ledger?.sales)) {
+    let kisRealized = position.source === 'google-sheet' ? position.realized : null;
+    let kisComplete = position.source === 'google-sheet' ? position.realized !== null : ledger?.sales_complete === true && Array.isArray(ledger.sales);
+    for (const sale of position.source === 'google-sheet' ? [] : array(ledger?.sales)) {
       const date = dateOnly(sale.date), proceeds = num(sale.proceeds), basis = num(sale.adjusted_cost), fee = num(sale.fee);
       if (date && date > asOf) continue;
       if (!date || !(proceeds > 0) || basis === null || basis < 0 || fee === null || fee < 0) { kisComplete = false; continue; }
@@ -268,12 +285,17 @@
     const events = moomaeEvents(moomae);
     const seed = seedAt('moomae', date, initial, events);
     const future = events.filter(event => event.date > date).reduce((sum, event) => sum + event.amount, 0);
-    const current = num(moomae?.totalSeed);
+    const storedCurrent = num(moomae?.totalSeed);
+    const sheetConnected = Object.hasOwn(moomae || {}, 'kis_sheet');
+    const oldKis = num(moomae?.seed_flow?.cur_kis);
+    // Replace the KIS contribution, including its recorded cash, exactly once.
+    const current = sheetConnected ? storedCurrent !== null && oldKis !== null && kisPosition.cost !== null && kisPosition.cash !== null
+      ? storedCurrent - oldKis + kisPosition.cost + kisPosition.cash : null : storedCurrent;
     const portfolios = array(moomae?.portfolios).filter(item => !item.ended);
     const kisLot = moomae?.seed_flow?.wash_snapshot?.kis;
     const kisAsOf = kisPosition.asOf;
-    if (kisAsOf) portfolios.push({ symbol: kisLot.symbol, hold_qty: kisPosition.quantity, avg_price: kisPosition.average });
-    let cost = 0, equity = 0, costKnown = !kisLot || kisAsOf !== null, marketKnown = costKnown;
+    if (kisAsOf) portfolios.push({ symbol: sheetConnected ? 'SOXL' : kisLot.symbol, hold_qty: kisPosition.quantity, avg_price: kisPosition.average });
+    let cost = 0, equity = 0, costKnown = !(kisLot || sheetConnected) || kisAsOf !== null, marketKnown = costKnown;
     for (const portfolio of portfolios) {
       const quantity = num(portfolio.hold_qty);
       if (quantity === 0) continue;
@@ -286,7 +308,9 @@
     }
     const cash = current === null || !costKnown ? null : current - future - cost;
     return { initial, manual, kis, seed, cash, equity: moomae && marketKnown ? equity : null,
-      assets: cash === null || !marketKnown ? null : equity + cash, current, kisAsOf };
+      assets: cash === null || !marketKnown ? null : equity + cash, current, kisAsOf,
+      kisSource:kisPosition.source || 'legacy-copy', kisQuantity:kisPosition.quantity,
+      kisCash:kisPosition.cash ?? null, kisCheckedAt:kisPosition.checkedAt || null };
   }
   function isHard(id) { return ['shard1','shard2','thard'].includes(id); }
   function hardRows(invest,id) {
@@ -336,7 +360,7 @@
       const value = moomaeValuation(invest, moomae, date, prices);
       add('moomae', value, {
         quality: value.kisAsOf && value.kisAsOf < date ? 'estimated' : 'observed',
-        note: value.kisAsOf ? `한투 보유 기준일 ${value.kisAsOf} · 현재시드에 반영된 실현손익 포함`
+        note: value.kisAsOf ? `한투 ${value.kisSource === 'google-sheet' ? '구글시트 확인본' : '과거 복사본'} ${value.kisAsOf} 기준`
           : '계좌 원금 및 확인된 입출금 기준 · 현재시드에 반영된 실현손익 포함',
         feesKnown: false
       });
@@ -410,5 +434,5 @@
         quality: left.quality === 'estimated' || right.quality === 'estimated' ? 'estimated' : 'observed'};
     });
   }
-  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, LEGACY_MOOMAE_SEED, baseSeed, ledgerValuation, vrValuation, moomaeValuation, moomaeRealized, moomaeEvents, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, hardSeed, DEFAULT_SEED_LEDGER, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
+  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, LEGACY_MOOMAE_SEED, baseSeed, ledgerValuation, vrValuation, moomaeValuation, kisMoomaePosition, moomaeRealized, moomaeEvents, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, hardSeed, DEFAULT_SEED_LEDGER, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
 });

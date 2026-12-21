@@ -1,4 +1,4 @@
-// API 요약본과 업로드 수동계좌를 분리해 기존 자산현황 스냅샷으로 합친다.
+// 실제 자산은 업로드 히스토리를 사용하고 API 요약본은 별도 참고로 보관한다.
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -36,36 +36,27 @@
     return candidates.find(row => row.key === riaKey) || candidates.find(isRia) || null;
   }
 
-  function combineSources(upload, api, riaKey) {
-    if (!upload && !api) return null;
-    const ria = findRia(upload, riaKey);
-    const manual = (upload?.accounts || []).filter(row => manualKey(row.key) && !isRia(row));
-    const manualKeys = new Set(manual.map(row => row.key));
-    const manualHoldings = (upload?.holdings || []).filter(row => manualKeys.has(row.acct));
-    if (ria) {
-      manual.push({ ...ria, key: RIA_KEY, alias: 'RIA', name: 'RIA', source: 'manual-upload' });
-      manualHoldings.push(...(upload.holdings || []).filter(row => row.acct === ria.key).map(row => ({ ...row, acct: RIA_KEY })));
-    } else {
-      const manualRia = (upload?.accounts || []).find(row => manualKey(row.key) && isRia(row));
-      if (manualRia) {
-        manual.push({ ...manualRia, key: RIA_KEY, alias: 'RIA', name: 'RIA', source: 'manual-upload' });
-        manualHoldings.push(...(upload.holdings || []).filter(row => row.acct === manualRia.key).map(row => ({ ...row, acct: RIA_KEY })));
-      }
-    }
-    const accounts = [...manual, ...(api?.accounts || [])];
-    const holdings = [...manualHoldings, ...(api?.holdings || [])];
-    const invest = accounts.filter(row => row.isInvest);
-    const totalAsset = sum(accounts, 'total'), investTotal = sum(invest, 'total');
-    const investUsStock = sum(invest, 'usStock'), investKrStock = sum(invest, 'krStock');
-    const investSgov = sum(invest, 'sgovVal'), investFxDep = sum(invest, 'fxDepKrw') + investSgov;
-    const investKrwDep = sum(invest, 'krwDep');
-    return { date: [upload?.date, api?.date].filter(Boolean).sort().at(-1), accounts, holdings,
-      totalAsset, investTotal, nonInvestTotal: totalAsset - investTotal,
-      investUsStock, investKrStock, investStock: investUsStock + investKrStock,
-      investSgov, investFxDep, investKrwDep, investCash: investFxDep + investKrwDep,
-      fxRate: numeric(api?.fxRate) ?? numeric(upload?.fxRate),
-      apiUpdated: api?.updated || null, uploadDate: upload?.date || null,
-      riaIncluded: manual.some(row => row.key === RIA_KEY), source: 'combined' };
+  function combineSources(upload, api, riaKey, identities = {}) {
+    // Actual assets always come from the uploaded history. API data is reference only.
+    if (!upload) return null;
+    const chosenRia = findRia(upload, riaKey);
+    const accounts = (upload.accounts || []).map(a => ({...a,
+      ...(a.key === chosenRia?.key || identities[a.key]?.alias === 'RIA' ? {alias:'RIA', name:'RIA'} : {}),
+      purposeKey:identities[a.key]?.key || (a.key === chosenRia?.key ? RIA_KEY : a.key), source:'history-upload'}));
+    const holdings = (upload.holdings || []).map(h => {
+      const purposeCode=identities[h.acct]?.holdings?.[String(h.name).replace(/\s/g,'').toUpperCase()];
+      return {...h,...(purposeCode?{purposeCode}:{})};
+    });
+    const invest = accounts.filter(a => a.isInvest);
+    const total = sum(accounts,'total');
+    return {...upload, accounts, holdings, totalAsset:numeric(upload.totalAsset) ?? total,
+      investTotal:sum(invest,'total'), nonInvestTotal:sum(accounts.filter(a=>!a.isInvest),'total'),
+      investUsStock:sum(invest,'usStock'), investKrStock:sum(invest,'krStock'),
+      investStock:sum(invest,'usStock')+sum(invest,'krStock'), investSgov:sum(invest,'sgovVal'),
+      investFxDep:sum(invest,'fxDepKrw')+sum(invest,'sgovVal'), investKrwDep:sum(invest,'krwDep'),
+      investCash:sum(invest,'fxDepKrw')+sum(invest,'sgovVal')+sum(invest,'krwDep'),
+      uploadDate:upload.date, apiUpdated:null, apiReferenceUpdated:api?.updated || null,
+      riaIncluded:accounts.some(isRia), source:'history-upload'};
   }
 
   return { validateApiSnapshot, combineSources, riaCandidates, findRia, RIA_KEY };

@@ -496,7 +496,7 @@
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0">
             <p class="text-sm font-bold">자산현황</p>
-            <p class="text-[10px] text-[#64748b] mt-0.5" id="assets-file-status">수동 계좌 JSON 업로드 필요</p>
+            <p class="text-[10px] text-[#64748b] mt-0.5" id="assets-file-status">메리츠 히스토리 JSON 업로드 필요</p>
           </div>
           <div class="flex items-center gap-1 flex-shrink-0">
             <button id="assets-refresh-btn" onclick="refreshMeritzAssets()" class="bg-blue-600 text-white text-xs px-2 py-2 rounded-lg font-medium active:opacity-70">새로고침</button>
@@ -510,7 +510,7 @@
         <p id="assets-api-time" class="text-[10px] text-[#94a3b8] mt-1"></p>
         <p id="assets-api-status" class="text-[10px] text-[#94a3b8] mt-1" role="status"></p>
         <div id="assets-ria-picker" class="mt-2 hidden">
-          <label class="block text-[10px] text-[#94a3b8]" for="assets-ria-select">수동 유지할 RIA 계좌 (최초 1회 선택)</label>
+          <label class="block text-[10px] text-[#94a3b8]" for="assets-ria-select">RIA로 표시할 계좌 (선택 사항 · 합계에는 영향 없음)</label>
           <select id="assets-ria-select" onchange="selectRiaAccount(this.value)" class="w-full mt-1 bg-[#0f172a] border border-[#334155] rounded-lg px-2 py-1.5 text-xs text-white"></select>
         </div>
         <details class="mt-2 border-t border-[#334155] pt-2">
@@ -1216,6 +1216,7 @@
   <script src="asset-allocation.js"></script>
   <script src="networth-history.js"></script>
   <script src="assets-api.js"></script>
+  <script src="history-reconciliation.js"></script>
   <script>
   // ══════════════════════════════════
   // 탭 전환
@@ -2455,19 +2456,21 @@
   }
 
   // ══════════════════════════════════
-  // 자산현황 (meritz_history JSON 업로드 — 저장 안 함, 매번 업로드)
+  // 자산현황 (meritz_history JSON 업로드 원본을 기기에 보관; 실제 자산의 기준)
   // ══════════════════════════════════
   const ASSETS_EXCLUDE_NAMES = ['RIA', '한국투자증권', '업비트', '바이낸스', '미래 금현물', '신한은행'];
   const ASSETS_TONGAN_NAME   = 'TIGER 단기통안채';
   const ASSETS_USBOND_NAME   = 'TIGER 미국초단기(3개월이하)국채';
 
-  // 업로드 원본과 메리츠 별칭 요약본은 기기에 독립 저장하고, 합친 값만 기존 계산에 전달한다.
+  // 업로드 원본과 API 참고 자료를 독립 보관한다. 실제 자산에는 업로드 원본만 사용한다.
   const MERITZ_COLLECTOR = 'gjdnddd/meritz-dashboard-collector';
   const MERITZ_WORKFLOW = 'meritz-balance.yml';
   const MERITZ_CACHE_MS = 10 * 60 * 1000;
   const MERITZ_POLL_LIMIT_MS = 12 * 60 * 1000;
   let assetsSnapshot = null;
   let assetsUpload = null;
+  let assetsIdentityMap = {};
+  let assetsIdentityGistId = null;
   let meritzApiSnapshot = null;
   let meritzRefresh = null;
 
@@ -2479,7 +2482,8 @@
   }
 
   function rebuildAssetsSnapshot() {
-    assetsSnapshot = AssetsApi.combineSources(assetsUpload, meritzApiSnapshot, localStorage.getItem('assets_ria_key'));
+    const identities = assetsIdentityGistId === getGistConfig().id ? assetsIdentityMap : {};
+    assetsSnapshot = AssetsApi.combineSources(assetsUpload, meritzApiSnapshot, localStorage.getItem('assets_ria_key'), identities);
   }
 
   function renderRiaPicker() {
@@ -2603,7 +2607,7 @@
             const current = await fetchMeritzSummary(gistId, gistToken);
             if (current && (!baseline || Date.parse(current.updated) > Date.parse(baseline))) {
               saveMeritzSummary(current);
-              setAssetsApiStatus('메리츠 실시간 조회 완료');
+              setAssetsApiStatus('참고용 메리츠 API 조회 완료 · 실제 자산은 히스토리 기준');
               return;
             }
           } catch (_) { /* 일시적인 읽기 실패는 다음 확인에서 재시도 */ }
@@ -2621,6 +2625,10 @@
 
   function loadAssetsSnapshot() {
     try {
+      const saved = JSON.parse(localStorage.getItem('assets_identity_map') || 'null');
+      if (saved?.gistId === getGistConfig().id) { assetsIdentityMap = saved.accounts || {}; assetsIdentityGistId = saved.gistId; }
+    } catch (_) {}
+    try {
       const s = JSON.parse(localStorage.getItem('assets_snapshot') || 'null');
       if (s?.snapshot?.date) assetsUpload = s.snapshot;
     } catch (_) {}
@@ -2632,7 +2640,7 @@
   }
 
   function clearAssetsSnapshot() {
-    if (!confirm('이 기기에 보관된 수동 계좌 업로드 자료를 지울까요?')) return;
+    if (!confirm('이 기기에 보관된 히스토리 업로드 자료를 지울까요?')) return;
     try { localStorage.removeItem('assets_snapshot'); } catch (_) {}
     assetsUpload = null;
     rebuildAssetsSnapshot();
@@ -2674,11 +2682,10 @@
     const clearBtn = document.getElementById('assets-clear-btn');
     if (clearBtn) clearBtn.classList.toggle('hidden', !assetsUpload);
     renderRiaPicker();
-    const statusParts = [assetsUpload?.date ? `수동 자료 ${assetsUpload.date} 기준` : '수동 계좌 JSON 업로드 필요'];
-    if (assetsUpload && !assetsSnapshot?.riaIncluded) statusParts.push('RIA 지정 필요');
+    const statusParts = [assetsUpload?.date ? `히스토리 ${assetsUpload.date} 기준 · 실제 자산 원천` : '메리츠 히스토리 JSON 업로드 필요'];
     statusEl.textContent = statusParts.join(' · ');
     const apiTime = document.getElementById('assets-api-time');
-    apiTime.textContent = meritzApiSnapshot?.updated ? `메리츠 API ${new Date(meritzApiSnapshot.updated).toLocaleString('ko-KR', { timeZone:'Asia/Seoul' })} 기준` : '메리츠 API 자료 없음';
+    apiTime.textContent = meritzApiSnapshot?.updated ? `참고용 API ${new Date(meritzApiSnapshot.updated).toLocaleString('ko-KR', { timeZone:'Asia/Seoul' })} 기준` : '메리츠 API 자료 없음';
     renderNetworth();
     if (!assetsSnapshot) {
       contentEl.classList.add('hidden');
@@ -2689,7 +2696,7 @@
     const fmtW = v => '₩' + Math.round(v).toLocaleString('ko-KR');
     const s = assetsSnapshot;
 
-    document.getElementById('assets-date').textContent = `API ${meritzApiSnapshot?.date || '없음'} · 수동 ${s.uploadDate || '없음'}`;
+    document.getElementById('assets-date').textContent = `히스토리 ${s.uploadDate || '없음'} 기준 · API는 합계에 반영하지 않음`;
     document.getElementById('assets-total').textContent         = fmtW(s.totalAsset || 0);
     document.getElementById('assets-invest-total').textContent  = fmtW(s.investTotal || 0);
     document.getElementById('assets-noninvest-total').textContent = fmtW(s.nonInvestTotal || 0);
@@ -2832,7 +2839,7 @@
   // ══════════════════════════════════
   // 총자산 지도 (순자산 · 세 층 막대 · 전략 예수금 나누기)
   // - 순자산은 networth-engine.js, 전략 평가와 시드는 공통 전략 엔진에서 계산한다.
-  // - 부동산·대출·할당·채권예금·계좌연결은 localStorage(networth_*)에 두고 Gist invest_data.json에 동기화한다. 저장소에는 넣지 않는다.
+  // - 부동산·대출·용도·추가 자산은 기기와 비공개 Gist에 저장한다. 구형 계좌연결 키는 보존하되 계산에는 사용하지 않는다.
   // ══════════════════════════════════
   const NW_KEYS   = ['seed_ledger', 'networth_realestate', 'networth_loans', 'networth_alloc', 'networth_bonds', 'networth_acct_map', 'networth_home_deposit', 'networth_residence_alloc', 'networth_virtual'];
   const NW_COLORS = { residence: '#d97706', invest: '#3b82f6', cash: '#10b981' };  // 다크 표면 #1e293b 대비 검증
@@ -3002,7 +3009,7 @@
   function nwBuildModel(points) {
     const E = NetworthEngine;
     const snap = assetsSnapshot;
-    const fx = getUsdKrwRate();
+    const fx = E.num(snap?.fxRate) > 0 ? Number(snap.fxRate) : getUsdKrwRate();
     const re = nwGet('networth_realestate', { items: [] }).items || [];
     const loans = nwGet('networth_loans', { items: [] }).items || [];
     const residenceData = nwGet('networth_residence_alloc', { map: {} });
@@ -3010,15 +3017,13 @@
     const virtualLoans = nwList('networth_virtual');
     const homeDeposit = nwGet('networth_home_deposit', {});
     const bonds = nwGet('networth_bonds', { items: [] }).items || [];
-    const acctMap = nwGet('networth_acct_map', { map: {} }).map || {};
     const reconciliation = AssetAllocation.reconcileManual(bonds, snap);
 
     const strategyRows = nwStrategyRows(points);
     const pen = strategyRows.find(row => row.id === 'pension');
     const actual = E.actualLayer({ snapshot: snap, pensionValue: pen.evalValue, realEstate: re, loans, manualBonds: reconciliation.included, homeDeposit: homeDeposit.value });
     const rows = E.strategyRowsKrw(strategyRows, fx);
-    const splits = E.splitStrategyCash(rows, snap, acctMap, fx);
-    const check = E.reserveCheck({ splits, snapshot: snap, manualBonds: reconciliation.included });
+    const inventory = HistoryReconciliation.build(snap, localLedgerInputs(), vrGistData, mumaeGistData, currentStrategyDate());
     const principal = E.snapshotPrincipal(snap, fx);
 
     const properties = re.map(r => ({ ...r, ...E.propertyAmounts(r, loans) }));
@@ -3029,8 +3034,16 @@
       ...reconciliation.included.map(b => ({ id:`bond:${b.id}`, label:b.name || '채권·예금', value:E.num(b.value), financial:true, source:b.pending?'원천 확인 필요':'외부 추가 자산', date:b.date })),
       { id:'pension', label:'퇴직연금', value:pen.evalValue, allowCosts:true, financial:true }
     ];
+    const present = new Set(residenceAssets.map(a=>a.id));
+    const missingChoices = [...new Set([...Object.keys(residenceSelections), ...Object.keys(residenceData.waiting || {})])]
+      .filter(id=>!present.has(id)&&(residenceSelections[id]?.selected || residenceData.waiting?.[id]?.selected));
+    for(const id of missingChoices) residenceAssets.push({id,label:'이전 자료의 선택 · 원천 확인 필요',value:null,financial:true,source:'현재 히스토리에서 찾을 수 없음'});
     const residenceAlloc = AssetAllocation.allocate(residenceAssets, residenceSelections, residenceData.waiting || {}, virtualLoans, residenceData.financialExtra);
-    return { E, snap, fx, re, loans, residenceData, virtualLoans, homeDeposit, bonds, acctMap, pen, actual, rows, splits, check, principal, properties, residenceAlloc, reconciliation, residenceAssets };
+    const cashOverview={ledgerUsd:sumKnown(rows.filter(r=>r.currency==='USD').map(r=>r.ledgerCash)),
+      historyKrw:snap ? (snap.accounts||[]).reduce((sum,a)=>sum+(E.num(a.krwDep)||0),0) : null,
+      historyFxKrw:snap ? (snap.accounts||[]).reduce((sum,a)=>sum+(E.num(a.fxDepKrw)||0),0) : null,
+      selectedWaiting:residenceAlloc.waitingTotal, comparable:false};
+    return { E, snap, fx, re, loans, residenceData, virtualLoans, homeDeposit, bonds, pen, actual, rows, inventory, cashOverview, missingChoices, principal, properties, residenceAlloc, reconciliation, residenceAssets };
   }
 
   function nwBuildHistoryRecord() {
@@ -3039,7 +3052,6 @@
     const recordedAt = new Date().toISOString();
     const date = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
     const accounts = m.snap?.accounts || [];
-    const accountKeys = new Set(accounts.map(a => a.key));
     const choices = new Set(m.residenceAlloc.rows.map(r => r.id));
     const seeds = Object.fromEntries(Object.entries(seedLedgerData()).map(([id, row]) => [id, { initial:m.E.num(row.initial), added:m.E.num(row.added), seed:m.E.num(row.seed) }]));
     for (const id of ['vr','mumae']) seeds[id] = { ...seeds[id], seed:m.rows.find(row => row.id === id)?.seed ?? null };
@@ -3048,16 +3060,15 @@
       categories: { residence:m.actual.residence, invest:m.actual.invest, cash:m.actual.cash },
       residence: { actual:m.residenceAlloc.actual, virtual:m.residenceAlloc.virtual, total:m.residenceAlloc.total, financialUsed:m.residenceAlloc.financialUsed, financialRemaining:m.residenceAlloc.financialRemaining },
       totals: { realEstate:m.actual.realEstateTotal, tenantDeposits:m.actual.tenantDepositTotal, loans:m.actual.loanTotal, homeDeposit:m.actual.residenceDeposit },
-      sources: { uploadDate:m.snap?.uploadDate || null, apiUpdated:m.snap?.apiUpdated || null, partial:!m.snap?.apiUpdated || !m.snap?.uploadDate || !m.snap?.riaIncluded, fx:m.fx > 0 ? m.fx : null },
+      sources: { uploadDate:m.snap?.uploadDate || null, apiUpdated:null, partial:!m.snap?.uploadDate, fx:m.fx > 0 ? m.fx : null, actualSource:'history-upload' },
       strategies: m.rows, seedLedger: seeds,
-      calculations: { financialPrincipal:m.principal, strategyCash:m.splits, reserveCheck:m.check, actualLayerTotal:m.actual.total, financialSnapshotDifference:m.actual.snapDiff },
+      calculations: { financialPrincipal:m.principal, strategyReconciliation:m.inventory, cashOverview:m.cashOverview, actualLayerTotal:m.actual.total, financialSnapshotDifference:m.actual.snapDiff },
       inputs: {
         realEstate:m.properties, loans:m.loans, bonds:m.bonds, homeDeposit:m.homeDeposit,
         virtualLoans:m.virtualLoans, pension:{ ...m.pen, holdings:getPensionHoldings(), seeds:getPensionSeeds() },
         residenceSelection: { financialExtra:m.residenceData.financialExtra ?? null, map:Object.fromEntries(Object.entries(m.residenceData.map || {}).filter(([id]) => choices.has(id))), waiting:Object.fromEntries(Object.entries(m.residenceData.waiting || {}).filter(([id]) => choices.has(id))) },
         assetSources:m.reconciliation ? { version:1, rows:m.reconciliation.rows.map(b=>({id:b.id,sourceType:b.sourceType,sourceRef:b.sourceRef,included:b.included,pending:b.pending})), waitingTotal:m.residenceAlloc.waitingTotal } : null,
         residenceRows:m.residenceAlloc.rows,
-        accountMap:Object.fromEntries(Object.entries(m.acctMap).filter(([,key]) => accountKeys.has(key))),
         financialAccounts:accounts.map(a => ({ key:a.key, label:a.alias || a.name || '계좌', total:m.E.num(a.total), krStock:m.E.num(a.krStock), usStock:m.E.num(a.usStock), krwDep:m.E.num(a.krwDep), fxDepKrw:m.E.num(a.fxDepKrw), sgovVal:m.E.num(a.sgovVal), krStockBuyKrw:m.E.num(a.krStockBuyKrw), usStockBuyUsd:m.E.num(a.usStockBuyUsd), isInvest:!!a.isInvest }))
       }
     };
@@ -3160,7 +3171,9 @@
   }
   function nwRecordHistory() {
     return nwRunHistory(async () => {
-      const unresolved = nwBuildModel().reconciliation?.unresolved || [];
+      const model = nwBuildModel();
+      if (model.missingChoices?.length) { showToast('이전 자료에서 선택한 실거주·대기자금 원천을 현재 히스토리에서 다시 확인하세요.', 'error'); return; }
+      const unresolved = model.reconciliation?.unresolved || [];
       if (unresolved.length) { showToast('추가 입력 자산의 원천을 먼저 확인하세요: ' + unresolved.map(b=>b.name||'이름 없음').join(', '), 'error'); return; }
       const record = nwBuildHistoryRecord();
       if (!record) { showToast('총자산 계산에 필요한 자료가 없습니다.', 'error'); return; }
@@ -3246,7 +3259,7 @@
     const act = document.activeElement;
     if (!force && act && card.contains(act) && /INPUT|SELECT/.test(act.tagName)) { nwPending = true; return; }
     nwPending = false;
-    const { E, snap, fx, re, loans, residenceData, virtualLoans, homeDeposit, bonds, acctMap, pen, actual, rows, splits, check, principal, properties, residenceAlloc, reconciliation, residenceAssets } = nwBuildModel(points);
+    const { E, snap, fx, re, loans, residenceData, virtualLoans, homeDeposit, bonds, pen, actual, rows, inventory, cashOverview, missingChoices, principal, properties, residenceAlloc, reconciliation, residenceAssets } = nwBuildModel(points);
     const max = Math.max(actual.ok ? Math.abs(actual.netWorth) : 0, actual.ok ? Math.abs(actual.financial) : 0, Math.abs(residenceAlloc.actual) + residenceAlloc.virtual, 1);
     const reTotal = properties.reduce((s, r) => s + r.value, 0);
     const depositTotal = properties.reduce((s, r) => s + r.tenantDeposit, 0);
@@ -3275,31 +3288,29 @@
       </div>
       ${Math.abs(actual.snapDiff) >= 1 ? `<p class="text-[9px] text-amber-400 mt-1">스냅샷 총자산과 계좌 합계가 ${nwW(actual.snapDiff)} 다릅니다 (막대는 계좌 합계 기준)</p>` : ''}` : '';
 
-    // ── 대기자금 점검
-    let checkHtml;
-    if (!check.ok) {
-      checkHtml = `<p class="text-[10px] text-[#64748b]">자료 없음 · ${nwEsc(check.reason)}</p>`;
-    } else {
-      const b = check.breakdown;
-      const color = check.mismatch ? 'text-red-400' : 'text-green-400';
-      const names = id => (rows.find(r => r.id === id) || {}).name || id;
-      checkHtml = `
-        <div class="flex justify-between text-[11px]"><span class="text-[#94a3b8]">외부 운용분 합계 (전략 예수금 − 계좌 안 현금)</span><span>${nwShort(check.outsideTotal)}</span></div>
-        <div class="flex justify-between text-[11px]"><span class="text-[#94a3b8]">실제 채권·예금 잔액</span><span>${nwShort(check.actual)}</span></div>
-        <p class="text-[9px] text-[#64748b]">SGOV ${nwShort(b.sgov)} + 단기통안채 ${nwShort(b.tongan)} + 미국초단기국채 ${nwShort(b.usBond)} + 달러예수금 ${nwShort(b.fxDep)} + 직접 입력 ${nwShort(b.manual)} − 계좌 안 현금(달러) ${nwShort(b.inAccountUsdKrw)}</p>
-        <div class="flex justify-between text-[11px] font-semibold mt-1 ${color}"><span>${check.mismatch ? '차이 있음' : '일치 (허용 오차 안)'}</span><span>${check.diff >= 0 ? '+' : ''}${nwShort(check.diff)}</span></div>
-        ${check.uncounted.length ? `<p class="text-[9px] text-amber-400 mt-1">계좌 미연결이라 빠진 전략: ${check.uncounted.map(id => nwEsc(names(id))).join(', ')}</p>` : ''}`;
-    }
+    const quantity = v => v === null ? '미확인' : v.toLocaleString('ko-KR')+'주';
+    const checkHtml = `<p class="text-xs text-[#94a3b8] mb-2">히스토리 ${nwEsc(inventory.historyDate || '없음')} · 대조일 ${nwEsc(inventory.strategyDate)} · 한투 시트 확인본 ${nwEsc(inventory.kisAsOf || '확인 불가')}</p>
+      ${inventory.rows.map(r=>`<div class="bg-[#0f172a] rounded-lg p-3 mb-2">
+        <div class="flex justify-between text-sm"><b>${r.symbol}</b><span class="${r.status==='일치'?'text-emerald-300':'text-amber-300'}">수량 ${r.status}</span></div>
+        <p class="text-xs mt-1">히스토리 ${quantity(r.historical)} · 전략 합계 ${quantity(r.strategy)} · 차이 ${quantity(r.difference)}</p>
+        <p class="text-xs text-[#94a3b8] mt-1">${r.parts.map(p=>nwEsc(p.name)+' '+quantity(p.quantity)).join(' + ')}</p>
+        <p class="text-xs text-[#94a3b8] mt-1">히스토리 평가 ${nwW(r.value)} · 같은 기준 전략 재평가 ${nwW(r.strategyValue)}</p>
+      </div>`).join('')}
+      <p class="text-xs text-[#94a3b8]">차이 = 전략 합계 − 히스토리입니다. 동일 종목 전체 합계만 대조합니다. 전략 사이 수량 배치·평단·수익률은 별도 장부 기준입니다. 재평가는 히스토리의 종목별 평균 원화 평가단가를 사용합니다.</p>
+      <p class="text-xs text-[#94a3b8] mt-1">한투는 인증된 구글시트 확인본이며, 확인본 이후 시트 변경은 자동 반영되지 않습니다.</p>
+      <p class="text-xs text-[#94a3b8] mt-1">퇴직연금은 별도 반영 · 국장 탭은 수동 합계여서 종목별 비교 불가 · 기타 보유 ${inventory.otherHoldingCount}행은 이 대조에서 제외</p>
+      <div class="mt-3 text-xs space-y-1"><p class="font-semibold">예수금·대기자금 참고</p>
+        <p>달러 전략 장부 예수금 합계 ${cashOverview.ledgerUsd === null ? '미확인' : '$'+cashOverview.ledgerUsd.toLocaleString('en-US',{maximumFractionDigits:2})}</p>
+        <p>히스토리 원화예수금 ${nwW(cashOverview.historyKrw)} · 외화예수금 원화평가 ${nwW(cashOverview.historyFxKrw)}</p>
+        <p>체크한 대기자금 ${nwW(cashOverview.selectedWaiting)}</p>
+        <p class="text-[#94a3b8]">주거용·전략 밖 자금과 대기자산의 범위가 달라 현금 합계는 일치 판정하지 않습니다. 전략별 계좌 안·외부 현금은 추정하지 않습니다.</p></div>`;
 
     // ── 전략 표
     const tblRows = rows.map((r, i) => {
-      const s = splits[i];
       const usd = v => r.currency === 'USD' && v !== null && v !== undefined ? ` ($${Math.round(v).toLocaleString('en-US')})` : '';
       const cashLine = r.ledgerCash === null || r.ledgerCash === undefined
-        ? '<span class="text-[#64748b]">예수금 없음</span>'
-        : s.status === 'ok' || s.status === 'own'
-          ? `예수금 ${nwShort(r.ledgerCashKrw)} = 계좌 안 ${nwShort(s.inAccountKrw)} + 외부 ${nwShort(s.outsideKrw)}`
-          : `예수금 ${nwShort(r.ledgerCashKrw)} · <span class="text-amber-400">${nwEsc(s.status)}</span>`;
+        ? '<span class="text-[#64748b]">장부 예수금 미확인</span>'
+        : `장부 예수금 ${nwShort(r.ledgerCashKrw)}${usd(r.ledgerCash)}`;
       return `<div class="bg-[#0f172a] rounded-lg p-2.5">
         <div class="flex justify-between text-[11px] mb-1"><span class="font-medium">${nwEsc(r.name)}</span><span class="text-[#64748b]" title="시드${usd(r.seed)}">시드 ${nwShort(r.seedKrw)}</span></div>
         <div class="grid grid-cols-2 gap-x-3 text-[10px]">
@@ -3378,13 +3389,6 @@
         </label>
         <p class="text-xs ${b.pending?'text-amber-300':'text-[#94a3b8]'}">${!b.included?'중복 합산 제외'+(b.referenceLabel?' · '+nwEsc(b.referenceLabel):''):b.pending?'원천 확인 전 잠정 합산 · 확인 후 새 스냅샷을 기록하세요':'외부 자산으로 한 번 합산'}${b.automatic?' · 기존 이름에서 원천 확인':''}</p>
         <p class="text-[9px]">${nwUpdated(b.updated)}</p></div>`).join('');
-    const acctOpts = sel => `<option value="">연결 없음</option>` + (snap?.accounts || []).map(a => {
-      const lbl = a.alias || a.name || a.key;
-      return `<option value="${nwEsc(a.key)}" ${sel === a.key ? 'selected' : ''}>${nwEsc(lbl)}</option>`;
-    }).join('');
-    const mapRows = rows.filter(r => !r.ownAccountCash && (r.ledgerCash !== null && r.ledgerCash !== undefined || ['vr', 'mumae', 'kstock'].includes(r.id))).map(r => `
-      <div class="flex items-center gap-2"><span class="text-[10px] text-[#94a3b8] w-28 flex-shrink-0">${nwEsc(r.name)}</span>
-        <select class="${inCls}" ${snap ? '' : 'disabled'} onchange="nwSetMap('${r.id}',this.value)">${acctOpts(acctMap[r.id])}</select></div>`).join('');
     const residenceRows = residenceAlloc.rows.map(r => {
       const context = (r.parentId ? residenceAssets.find(a=>a.id===r.parentId)?.label+' · ' : '')+r.label;
       return `<div class="bg-[#0f172a] rounded-lg p-3 space-y-2 ${r.parentId?'ml-3 border-l-2 border-[#475569]':'border border-[#334155]'}">
@@ -3429,12 +3433,6 @@
           <div class="space-y-1.5">${bondList || '<p class="text-[10px] text-[#64748b]">직접 입력한 채권·예금 없음</p>'}</div>
           <button onclick="nwAdd('networth_bonds',{name:'새 외부 자산',value:0,date:'${today}',sourceType:'external'})" class="mt-1.5 text-sm bg-[#334155] text-white px-3 py-2 rounded active:opacity-70">외부 자산 추가</button>
         </div>
-        <div>
-          <p class="text-[10px] text-[#94a3b8] font-medium mb-1.5">전략 ↔ 계좌 연결 (계좌 안 현금 읽기용)</p>
-          <div class="space-y-1.5">${mapRows}</div>
-          ${snap ? '' : '<p class="text-[9px] text-[#64748b] mt-1">스냅샷을 올리면 계좌를 고를 수 있습니다.</p>'}
-          <p class="text-[9px] mt-1">${nwUpdated(nwGet('networth_acct_map', {}).updated)}</p>
-        </div>
         <p class="text-[9px] text-[#64748b]">입력값은 이 기기와 Gist(invest_data.json)에만 저장됩니다.</p>
       </div>`;
 
@@ -3444,9 +3442,10 @@
           <span class="text-sm font-bold">총자산 지도</span>
           <span class="text-[10px] text-[#94a3b8]">${snap ? nwEsc(snap.date) + ' 스냅샷' : '스냅샷 없음'} · 환율 ${fx > 0 ? fx.toLocaleString('ko-KR') : '없음'}</span>
         </div>
-        ${snap && (!snap.apiUpdated || !snap.uploadDate || !snap.riaIncluded) ? '<p class="text-[10px] text-amber-400 mb-1">자료 일부 미확인 · 현재 확인된 자산 합계</p>' : ''}
+        ${snap && !snap.uploadDate ? '<p class="text-[10px] text-amber-400 mb-1">자료 일부 미확인 · 현재 확인된 자산 합계</p>' : ''}
         ${reconciliation.excluded.length?`<p class="text-sm text-emerald-300 my-2">중복 입력 ${reconciliation.excluded.length}건 · ${nwW(reconciliation.excludedTotal)} 제외</p>`:''}
         ${reconciliation.unresolved.length?`<div class="text-sm text-amber-300 my-2"><p>원천 미확인 · 현재는 잠정 합계입니다: ${reconciliation.unresolved.map(b=>nwEsc(b.name)).join(', ')}</p><button class="underline mt-1" onclick="nwInputsOpen=true;renderNetworth(true)">추가 입력의 계좌 포함 여부 확인</button></div>`:''}
+        ${missingChoices.length?`<p class="text-sm text-amber-300 my-2">이전 자료의 용도 선택 ${missingChoices.length}건을 현재 히스토리에서 찾지 못했습니다. 아래 실거주·대기자금 선택에서 확인 전까지 새 스냅샷은 기록하지 않습니다.</p>`:''}
         <p class="text-[10px] text-[#64748b]">총자산</p>
         <p class="text-[22px] font-bold leading-tight mb-2">${actual.ok ? nwW(actual.grossAssets) : '자료 없음'}</p>
         <p class="text-[10px] text-[#64748b]">순자산</p>
@@ -3461,7 +3460,7 @@
         ${nwHistoryMarkup()}
       </div>
       <div class="px-4 py-3 border-t border-[#334155]">
-        <p class="text-xs font-bold mb-2">대기자금 점검</p>
+        <p class="text-xs font-bold mb-2">히스토리 ↔ 전략 대조</p>
         ${checkHtml}
       </div>
       <div class="px-4 py-3 border-t border-[#334155]">
@@ -3501,11 +3500,11 @@
         </div>` : ''}
       </div>
       <div class="px-4 py-3 border-t border-[#334155]">
-        <p class="text-xs font-bold mb-2">전략별 계좌 배분 (원화 환산)</p>
+        <p class="text-xs font-bold mb-2">전략 장부 현황 (현재 시세 · 원화 환산)</p>
         <div class="space-y-1.5">${tblRows}</div>
       </div>
       <button onclick="nwInputsOpen=!nwInputsOpen;renderNetworth(true)" class="w-full px-4 py-2 text-xs text-[#64748b] border-t border-[#334155] flex items-center justify-between active:opacity-70">
-        <span>부동산 · 대출 · 채권예금 · 계좌 연결 입력</span><span>${nwInputsOpen ? '▲' : '▼'}</span>
+        <span>부동산 · 대출 · 추가 자산 입력</span><span>${nwInputsOpen ? '▲' : '▼'}</span>
       </button>
       ${nwInputsOpen ? `<div class="border-t border-[#334155]">${inputs}</div>` : ''}`;
   }
@@ -3598,13 +3597,6 @@
       item.sourceType='included';item.sourceRef=ref;
     }else if(['pending','external'].includes(value)){item.sourceType=value;delete item.sourceRef;}else return;
     item.updated=Date.now();nwSet('networth_bonds',{items});
-  }
-  function nwSetMap(id, acctKey) {
-    const m = nwGet('networth_acct_map', { map: {} });
-    m.map = m.map || {};
-    if (acctKey) m.map[id] = acctKey; else delete m.map[id];
-    m.updated = Date.now();
-    nwSet('networth_acct_map', m);
   }
 
   async function fetchSoxlPrice() {
@@ -4224,7 +4216,7 @@
   }
 
   async function fetchMumaeGist() {
-    const { token, mumaeId } = getGistConfig();
+    const { token, mumaeId, id: mainId } = getGistConfig();
     if (!mumaeId) return;
     const headers = { Accept: 'application/vnd.github.v3+json' };
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -4237,6 +4229,18 @@
       if (getGistConfig().mumaeId !== mumaeId) return false;
       if (!content) throw new Error('mumae_data.json 없음');
       mumaeGistData = JSON.parse(content);
+      // Sheet data is private; read its authenticated snapshot from the existing main Gist.
+      // Failed/missing reads stay unknown rather than reviving an obsolete wash copy.
+      mumaeGistData.kis_sheet = null;
+      try {
+        if (!mainId) throw new Error('주 Gist 설정 없음');
+        const sheetResponse = await fetch(`https://api.github.com/gists/${mainId}?t=${Date.now()}`, {headers,cache:'no-store',signal:AbortSignal.timeout(20000)});
+        if (!sheetResponse.ok) throw new Error('시트 확인본 조회 실패');
+        const sheetGist = await sheetResponse.json();
+        const sheetText = await readStrategyGistFile(sheetGist, 'kis_sheet.json');
+        if (getGistConfig().mumaeId !== mumaeId || getGistConfig().id !== mainId) return false;
+        mumaeGistData.kis_sheet = sheetText ? JSON.parse(sheetText) : null;
+      } catch (_) { /* Keep KIS unknown; show its source status below. */ }
       renderMumaeCard(mumaeGistData);
       renderSeedLedger();
       renderNetworth();
@@ -4280,7 +4284,9 @@
     }).join('') || '<p class="text-[10px] text-[#64748b] text-center py-2">활성 포트폴리오 없음</p>';
 
     const value = browserMoomaeValuation(d);
-    document.getElementById('ov-moomae-kis-date').textContent = value.kisAsOf ? '한투 보유 ' + value.kisAsOf + ' 기준' : '';
+    document.getElementById('ov-moomae-kis-date').textContent = value.kisAsOf
+      ? `한투 구글시트 확인본 ${value.kisAsOf} · ${value.kisQuantity}주 · 장부 현금 $${value.kisCash?.toLocaleString('en-US') ?? '미확인'} · 실시간 자동 동기화 아님`
+      : '한투 구글시트 확인본 없음 · 한투 포함 평가액 미확인';
     const show = amount => amount === null ? '--' : fmt$(amount);
     document.getElementById('ov-moomae-total-seed').textContent = show(value.initial);
     document.getElementById('ov-moomae-cur-seed').textContent = show(value.current);
@@ -4319,6 +4325,17 @@
       const gist = await res.json();
       if (!isCurrent()) return null;
       primeServerPrices(gist);
+      const identityText = await readStrategyGistFile(gist, 'asset_identity.json');
+      if (!isCurrent()) return null;
+      if (identityText) {
+        const identities = JSON.parse(identityText);
+        if (identities.version === 1 && identities.accounts && typeof identities.accounts === 'object') {
+          assetsIdentityMap = identities.accounts;
+          assetsIdentityGistId = getGistConfig().id;
+          localStorage.setItem('assets_identity_map', JSON.stringify({gistId:getGistConfig().id,accounts:assetsIdentityMap}));
+          rebuildAssetsSnapshot();
+        }
+      }
       if (getGistConfig().id) nwReceiveHistory(gist);
       const content = await readStrategyGistFile(gist, 'invest_data.json');
       // 첫 사용 시엔 파일이 아직 없음 — 오류 아님(첫 저장 때 생성됨)
