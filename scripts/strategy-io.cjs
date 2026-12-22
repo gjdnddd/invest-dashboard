@@ -6,16 +6,21 @@ function github(path, method = 'GET', body) {
   if (body) args.push('--input', '-');
   return JSON.parse(execFileSync('gh', args, { input: body ? JSON.stringify(body) : undefined, encoding:'utf8', maxBuffer:32*1024*1024, stdio:['pipe','pipe','pipe'] }));
 }
-async function gist(id, version) {
-  const path = `gists/${id}${version ? '/'+version : ''}`;
-  if (process.env.GIST_WRITE_CONFIGURED !== 'false') return github(path);
+// Reads use gh when it is installed; otherwise plain GET with an optional GH_TOKEN from the environment.
+async function get(path) {
+  if (process.env.GIST_WRITE_CONFIGURED !== 'false') {
+    try { return github(path); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  }
+  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
   const response = await fetch(`https://api.github.com/${path}`, {
-    headers:{Accept:'application/vnd.github+json','User-Agent':'invest-dashboard-strategy-history'},
+    headers:{Accept:'application/vnd.github+json','User-Agent':'invest-dashboard-strategy-history',
+      ...(token ? {Authorization:`Bearer ${token}`} : {})},
     signal:AbortSignal.timeout(20000)
   });
-  if (!response.ok) throw Error(`공개 Gist 조회 실패 (${response.status})`);
+  if (!response.ok) throw Error(`Gist 조회 실패 (${response.status})`);
   return response.json();
 }
+const gist = (id, version) => get(`gists/${id}${version ? '/'+version : ''}`);
 async function readText(g, name) {
   const f = g.files?.[name];
   if (!f) return null;
@@ -59,4 +64,4 @@ async function write(db, original) {
   const verified=await read(saved,E.FILE);
   if(JSON.stringify(verified)!==JSON.stringify(db))throw Error('저장 결과 불일치');
 }
-module.exports={E,github,gist,readText,read,prices,quote,lastFriday,write};
+module.exports={E,github,get,gist,readText,read,prices,quote,lastFriday,write};

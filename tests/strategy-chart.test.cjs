@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const E=require('../strategy-engine.js'),source=fs.readFileSync(require.resolve('../strategy-trends.js'),'utf8');
-const chartCode=source.slice(source.indexOf('  function chart('),source.indexOf('  function renderMoomaeRealized('));
+const chartCode=source.slice(source.indexOf('  function chart('),source.indexOf('  function moomaeRealizedView('));
 const context={E,esc:s=>String(s??''),money:(n)=>'$'+n};vm.createContext(context);vm.runInContext(chartCode,context);
 test('estimated and sparse records are joined by visible lines',()=>{
   const rows=[E.point('vr','2026-03-16',100,10,{quality:'estimated',sparse:true}),E.point('vr','2026-11-25',100,20,{quality:'estimated',sparse:true})];
