@@ -2985,7 +2985,7 @@
         basis('tcc_tcore') + basis('tcc_tcycle') + (StrategyEngine.num(invest.tcc_cash) ?? 0)),
       group('scycle', 'S사이클', 'USD', ['scycle'], basis('sc_history') + (StrategyEngine.num(invest.sc_cash) ?? 0)),
       group('vr', 'VR', 'USD', ['vr'], vr?.seed, { note: '원금 = 입금 누계 (VR은 평단 기록 없음)' }),
-      group('mumae', '무매', 'USD', ['moomae'], StrategyEngine.num(mumaeGistData?.totalSeed),
+      group('mumae', '무매', 'USD', ['moomae'], browserMoomaeValuation().current,
         { note: points.find(p => p.strategy === 'moomae')?.note }),
       group('thard', 'T하드', 'USD', ['thard'], basis('thard_history') + (points.find(p => p.strategy === 'thard')?.cash ?? 0)),
       group('shard', 'S하드', 'USD', ['shard1','shard2'], basis('shard_history') +
@@ -3950,7 +3950,7 @@
       ${row('수동 계좌 원금', usd(moomae.manual))}
       ${row('한투 원금', usd(moomae.kis))}
       ${row('시드', usd(moomae.seed))}
-      ${row('현재 운용액 (재투자 포함)', usd(moomae.current))}
+      ${row('현재 운용액 (재투자·부분매도 손익 포함)', usd(moomae.current))}
     </div>`;
     el.innerHTML = `<p class="text-[10px] text-[#64748b] font-medium mb-2">최초원금 → 추가입금 → 현재시드 → 매수금</p><div class="space-y-2">${blocks}${vrBlock}${moomaeBlock}</div>`;
   }
