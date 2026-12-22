@@ -173,13 +173,60 @@
     return candidates.length === 1 ? candidates[0] : null;
   }
 
+  // First-in, first-out. Lots with a null price are shares whose purchase was never recorded.
+  function takeLots(lots, quantity) {
+    let left = quantity, cost = 0, unknown = 0;
+    while (left > 0.000001 && lots.length) {
+      const lot = lots[0], used = Math.min(left, lot.quantity);
+      if (lot.price === null) unknown += used; else cost += used * lot.price;
+      left -= used; lot.quantity -= used;
+      if (lot.quantity < 0.000001) lots.shift();
+    }
+    return { cost, unknown: unknown + left };
+  }
+  const lotCost = lots => lots.reduce((sum, lot) => sum + lot.quantity * lot.price, 0);
+
+  function sheetRecords(sheet, date) {
+    return sheet?.version !== 1 ? [] : array(sheet.records).filter(r => dateOnly(r.asOf)
+      && dateOnly(r.valuationDate || r.asOf) && dateOnly(r.valuationDate || r.asOf) <= date)
+      .sort((a, b) => (a.recordedAt || a.asOf).localeCompare(b.recordedAt || b.asOf));
+  }
+
+  // The sheet stores a moving average and running gain, not fills. A higher quantity implies the
+  // purchase price; a lower quantity with its gain implies the proceeds. An update that mixes both,
+  // or a history that starts after the first sale, cannot be split into lots.
+  function kisSheetFifo(records) {
+    const lots = [], history = [];
+    let previous = { quantity: 0, average: 0, total: 0, offset: 0 }, realized = 0, segmentStart = 0;
+    for (const row of records) {
+      const quantity = num(row.quantity), average = quantity === 0 ? 0 : num(row.average), total = num(row.realizedTotal);
+      if (quantity === null || quantity < 0 || average === null || total === null) return null;
+      const change = quantity - previous.quantity, gain = round(total - previous.total);
+      const sameAverage = Math.abs(average - previous.average) < 0.000001;
+      const offset = round(total - (num(row.realized) ?? total));
+      // A new principal segment restarts the sheet's running gain, never the lots.
+      if (offset !== previous.offset) segmentStart = realized;
+      if (change > 0) {
+        const price = (quantity * average - previous.quantity * previous.average) / change;
+        if (gain || !(price > 0)) return null;
+        lots.push({ quantity: change, price });
+      } else if (change < 0) {
+        if (quantity > 0 && !sameAverage) return null;
+        realized += gain - change * previous.average - takeLots(lots, -change).cost;
+        const date = row.valuationDate || row.asOf;
+        if (history.at(-1)?.date === date) history.at(-1).realized = round(realized);
+        else history.push({ date, realized: round(realized) });
+      } else if (gain || !sameAverage) return null;
+      previous = { quantity, average, total, offset };
+    }
+    return records.length ? { realized: round(realized), segmentRealized: round(realized - segmentStart), cost: lotCost(lots), history } : null;
+  }
+
   function kisMoomaePosition(moomae, date, prices) {
     // An explicitly connected sheet never falls back to an old wash copy.
     if (Object.hasOwn(moomae || {}, 'kis_sheet')) {
       const sheet = moomae.kis_sheet;
-      const row = sheet?.version === 1 ? array(sheet.records).filter(r =>
-        dateOnly(r.asOf) && dateOnly(r.valuationDate || r.asOf) && dateOnly(r.valuationDate || r.asOf) <= date)
-        .sort((a,b)=>(a.recordedAt || a.asOf).localeCompare(b.recordedAt || b.asOf)).at(-1) : null;
+      const records = sheetRecords(sheet, date), row = records.at(-1);
       const quantity = num(row?.quantity), average = num(row?.average), cash = num(row?.cash);
       const valid = quantity !== null && quantity >= 0 && cash !== null && cash >= 0 && (quantity === 0 || average > 0);
       const cost = valid ? quantity * (average || 0) : null;
@@ -188,9 +235,9 @@
       return {seed:KIS_MOOMAE_SEED, asOf:valid ? dateOnly(row.asOf) : null,
         quantity:valid ? quantity : null, average:valid ? average : null, cost, equity,
         cash:valid ? cash : null,
-        // The sheet restarts its running gain per principal segment; realizedTotal spans all segments.
-        realized:valid ? num(row.realizedTotal) ?? num(row.realized) : null,
-        segmentRealized:valid && num(row.realizedTotal) !== null ? num(row.realized) : null,
+        fifo:valid ? kisSheetFifo(records) : null,
+        // The sheet's own running gain uses its moving average.
+        averageRealized:valid ? num(row.realizedTotal) ?? num(row.realized) : null,
         unrealized:cost === null || equity === null ? null : equity-cost,
         postWash:true, source:'google-sheet', checkedAt:sheet?.checkedAt || null};
     }
@@ -208,7 +255,51 @@
       unrealized: cost === null || equity === null ? null : equity - cost };
   }
 
-  // mmNoti keeps closed-cycle profit and the open cycle's fills separately.
+  // Replays an open mmNoti cycle. mmNoti adds a cycle's profit to totalSeed only when it closes and
+  // then empties `trades`, so `gain` (sales already made, less purchase fees) is not in totalSeed yet.
+  // gain = sales - purchases + moving-average cost of the shares still held; the average cost cancels
+  // out against the holding, so total P/L is the same under any lot method.
+  function moomaeOpenCycle(portfolio, asOf) {
+    const rows = array(portfolio.trades).map((trade, index) =>
+      ({ trade, index, date: moomaeTradeDate(trade, dateOnly(portfolio.start_date), asOf) }));
+    const dated = rows.every(row => row.date);
+    const replay = list => {
+      const state = { held: 0, basis: 0, flow: 0, lots: [], sales: [], valid: true, sameDay: false };
+      let previous = null;
+      for (const { trade, date } of list) {
+        const quantity = num(trade.qty), price = num(trade.price), fee = Math.max(0, num(trade.fee) ?? 0);
+        if (!Number.isInteger(quantity) || quantity <= 0 || !(price > 0)) { state.valid = false; break; }
+        if (previous?.date === date && previous.type !== trade.type) state.sameDay = true;
+        previous = { date, type: trade.type };
+        if (trade.type === '매수') {
+          state.held += quantity; state.basis += quantity * price; state.flow -= quantity * price + fee;
+          state.lots.push({ quantity, price: price + fee / quantity });
+          continue;
+        }
+        const proceeds = trade.amount == null ? price * quantity : num(trade.amount);
+        if (trade.type !== '매도' || quantity > state.held || !(proceeds > 0)) { state.valid = false; break; }
+        state.sales.push({ date, profit: proceeds - fee - takeLots(state.lots, quantity).cost });
+        state.basis -= state.basis * quantity / state.held; state.held -= quantity; state.flow += proceeds - fee;
+      }
+      return state;
+    };
+    const ordered = rows.filter(row => row.date).sort((a, b) => a.date.localeCompare(b.date) || a.index - b.index);
+    const recorded = { quantity: num(portfolio.hold_qty), average: num(portfolio.avg_price) };
+    const full = replay(ordered), late = ordered.some(row => row.date > asOf);
+    const state = late ? replay(ordered.filter(row => row.date <= asOf)) : full;
+    const matches = dated && full.valid && full.held === recorded.quantity
+      && (!full.held || Math.abs(full.basis / full.held - recorded.average) <= 0.000001);
+    const sold = rows.some(row => row.trade.type === '매도');
+    const base = { dated, sales: state.sales, warnings: !state.valid || state.sameDay || (rows.length > 0 && !matches) };
+    // Without sales the recorded holding stands on its own, e.g. a position typed in by hand.
+    if (!rows.length || (!matches && !sold && !late)) return { ...base, ...recorded, gain: 0 };
+    if (!matches) return { ...base, ...(late ? { quantity: null, average: null } : recorded), gain: null };
+    return { ...base, ...(late ? { quantity: state.held, average: state.held ? state.basis / state.held : 0 } : recorded),
+      gain: state.flow + state.basis };
+  }
+
+  // Completed cycles keep mmNoti's recorded profit (all bought shares were sold, so the lot method
+  // does not matter). Sales in the open cycle are matched first-in, first-out.
   function moomaeRealized(moomae, asOf, prices = {}) {
     const posted = new Map(), portfolios = array(moomae?.portfolios);
     let warnings = !portfolios.length;
@@ -230,32 +321,14 @@
       if (recorded !== null && Math.abs(recorded - closedSum) > 0.01) warnings = true;
       if (portfolio.ended) continue;
 
-      const trades = array(portfolio.trades)
-        .map((trade, index) => ({ trade, index, date: moomaeTradeDate(trade, dateOnly(portfolio.start_date), asOf) }));
-      // Unknown sequence means a sale's attributable buy basis cannot be established.
-      if (trades.some(row => !row.date)) { warnings = true; continue; }
-      const applicable = trades.filter(row => row.date <= asOf).sort((a,b) => a.date.localeCompare(b.date) || a.index-b.index);
-      let held = 0, basis = 0, buyFees = 0, previous = null;
-      for (const { trade, date } of applicable) {
-        const quantity = num(trade.qty), price = num(trade.price), fee = Math.max(0, num(trade.fee) ?? 0);
-        if (!Number.isInteger(quantity) || quantity <= 0 || !(price > 0)) { warnings = true; break; }
-        if (previous?.date === date && previous.type !== trade.type) warnings = true;
-        previous = { date, type: trade.type };
-        if (trade.type === '매수') {
-          held += quantity; basis += quantity * price; buyFees += fee;
-          continue;
-        }
-        const proceeds = trade.amount == null ? price * quantity : num(trade.amount);
-        if (trade.type !== '매도' || quantity > held || !(basis > 0) || !(proceeds > 0)) { warnings = true; break; }
-        const cost = basis * quantity / held, fees = buyFees * quantity / held;
-        const profit = proceeds - cost - fees - fee;
+      const cycle = moomaeOpenCycle(portfolio, asOf);
+      if (cycle.warnings) warnings = true;
+      // Unknown sequence means a sale's attributable buy lots cannot be established.
+      if (!cycle.dated) continue;
+      for (const { date, profit } of cycle.sales) {
         partial = (partial ?? 0) + profit;
         add(date, profit);
-        held -= quantity; basis -= cost; buyFees -= fees;
       }
-      const currentQuantity = num(portfolio.hold_qty), currentAverage = num(portfolio.avg_price);
-      if (applicable.length && applicable.length === trades.length && (held !== currentQuantity || (held && Math.abs(basis / held - currentAverage) > 0.000001)))
-        warnings = true;
     }
     let running = 0;
     const history = [...posted].sort(([a], [b]) => a.localeCompare(b)).map(([date, profit]) =>
@@ -265,8 +338,8 @@
     const position = kisMoomaePosition(moomae, asOf, prices);
     const ledger = moomae?.seed_flow?.wash_snapshot?.kis;
     // KIS realized P/L requires the broker's adjusted basis for the sold lot.
-    let kisRealized = position.source === 'google-sheet' ? position.realized : null;
-    let kisComplete = position.source === 'google-sheet' ? position.realized !== null : ledger?.sales_complete === true && Array.isArray(ledger.sales);
+    let kisRealized = position.source === 'google-sheet' ? position.fifo?.realized ?? null : null;
+    let kisComplete = position.source === 'google-sheet' ? position.fifo !== null : ledger?.sales_complete === true && Array.isArray(ledger.sales);
     for (const sale of position.source === 'google-sheet' ? [] : array(ledger?.sales)) {
       const date = dateOnly(sale.date), proceeds = num(sale.proceeds), basis = num(sale.adjusted_cost), fee = num(sale.fee);
       if (date && date > asOf) continue;
@@ -274,19 +347,9 @@
       kisRealized = (kisRealized ?? 0) + proceeds - basis - fee;
     }
     if (kisComplete && kisRealized === null) kisRealized = 0;
-    const kisHistory = [];
-    if (position.source === 'google-sheet') {
-      const records = array(moomae.kis_sheet?.records).filter(r => dateOnly(r.valuationDate) && r.valuationDate <= asOf && num(r.realizedTotal) !== null)
-        .sort((a, b) => (a.recordedAt || a.asOf).localeCompare(b.recordedAt || b.asOf));
-      for (const r of records) {
-        const value = num(r.realizedTotal), last = kisHistory.at(-1);
-        if (value === (last?.realized ?? 0)) continue;
-        if (last?.date === r.valuationDate) last.realized = value;
-        else kisHistory.push({ date: r.valuationDate, realized: value });
-      }
-    }
     return { completed: round(completed), partial: round(partial), tracked, warnings, history,
-      kis: { ...position, realized: round(kisRealized), realizedComplete: kisComplete, history: kisHistory },
+      kis: { ...position, realized: round(kisRealized), realizedComplete: kisComplete,
+        segmentRealized: position.fifo?.segmentRealized ?? null, history: position.fifo?.history ?? [] },
       total: tracked !== null && !warnings && kisComplete ? round(tracked + kisRealized) : null };
   }
 
@@ -308,20 +371,18 @@
     return date && Date.parse(date) > entered + 7 * 86400000 ? dateOnly(year - 1 + '-' + suffix) : date;
   }
 
-  // FIFO is a tax-basis reference. It needs every opening lot, not just their average.
+  // Shares held before the first recorded trade, oldest first. Usable only when the lots add up.
   function openingLots(ledger, quantity) {
     const lots = array(ledger?.openLots).map(l => ({ quantity: num(l.quantity), price: num(l.price) }));
     const valid = lots.length && lots.every(l => l.quantity > 0 && l.price > 0)
       && Math.abs(lots.reduce((sum, l) => sum + l.quantity, 0) - quantity) < 0.000001;
-    return valid ? lots : null;
+    return valid ? lots : quantity > 0 ? [{ quantity, price: null }] : [];
   }
 
-  // Moving-average realized P/L of recorded sales, net of recorded fees (same rule as Moomae).
-  // Shares held before the first trade have no recorded cost, so sales that draw on them stay
-  // unknown until the position is closed or an opening average is supplied.
+  // First-in, first-out realized P/L of recorded sales, net of recorded fees.
+  // Shares held before the first trade without recorded lots are sold first and stay unknown.
   function strategyRealized(id, { invest, vr } = {}, asOf) {
-    let source = null, opening = 0, openingAverage = null, warnings = false, lots = null;
-    const opened = id === 'vr' ? invest?.seed_ledger?.vr : null;
+    let source = null, opening = 0, warnings = false;
     if (id === 'vr' && vr) {
       source = array(vr.vr_trades).map(t => ({ ...t, date: vrTradeDate(t), ordered: true }));
       const signed = t => (t.type === '매수' ? 1 : -1) * num(t.qty);
@@ -330,66 +391,47 @@
       const recorded = num(first?.sharesAfter);
       if (opening === null || opening < 0 || (recorded !== null && Math.abs(recorded - signed(first) - opening) > 0.000001))
         warnings = true;
-      openingAverage = num(opened?.openAvg);
-      lots = openingLots(opened, opening);
     } else if (LEDGER_LOTS[id] && invest) {
       source = isHard(id) ? hardRows(invest, id) : array(invest[LEDGER_LOTS[id]]);
       if (id.startsWith('shard') && array(invest.shard_history).some(r => ![1, 2].includes(Number(r.stage)))) warnings = true;
     }
     const result = { recorded: source !== null, sales: 0, soldQuantity: 0, proceeds: null, unknownQuantity: 0,
-      openingQuantity: opening, openingAverage,
-      estimated: false, note: '', fifo: null, tracked: null, complete: false, warnings, history: [], proceedsHistory: [] };
+      openingQuantity: opening, tracked: null, complete: false, warnings, history: [], proceedsHistory: [] };
     if (!source) return result;
 
     const rows = source.map((trade, index) => ({ trade, index, date: dateOnly(trade.date) }));
     if (rows.some(row => !row.date)) return { ...result, warnings: true };
     let held = Math.max(0, opening ?? 0), previous = null;
-    let basis = held === 0 ? 0 : openingAverage > 0 ? held * openingAverage : null;
+    const lots = openingLots(id === 'vr' ? invest?.seed_ledger?.vr : null, held);
     const gains = new Map(), receipts = new Map();
     for (const { trade, date } of rows.filter(row => row.date <= asOf).sort((a, b) => a.date.localeCompare(b.date) || a.index - b.index)) {
       const quantity = num(trade.shares ?? trade.qty), price = num(trade.price), fee = num(trade.fee) ?? 0;
       const buy = ['buy', '매수'].includes(trade.type), sell = ['sell', '매도'].includes(trade.type);
       if (!(quantity > 0) || !(price > 0) || fee < 0 || (!buy && !sell) || (sell && quantity > held + 0.000001)) { result.warnings = true; break; }
-      // Without an entry order, same-day buys and sales have an ambiguous average.
+      // Without an entry order, same-day buys and sales have an ambiguous order.
       if (!trade.ordered && previous?.date === date && previous.buy !== buy) result.warnings = true;
       previous = { date, buy };
       if (buy) {
-        lots?.push({ quantity, price: price + fee / quantity });
+        lots.push({ quantity, price: price + fee / quantity });
         held += quantity;
-        if (basis !== null) basis += quantity * price + fee;
         continue;
       }
       const proceeds = num(trade.amount) ?? quantity * price;
       result.sales++; result.soldQuantity += quantity;
       result.proceeds = (result.proceeds ?? 0) + proceeds;
       receipts.set(date, result.proceeds);
-      if (basis === null) result.unknownQuantity += quantity;
-      else {
-        const cost = basis * quantity / held;
-        result.tracked = (result.tracked ?? 0) + proceeds - cost - fee;
+      const { cost, unknown } = takeLots(lots, quantity), known = quantity - unknown;
+      result.unknownQuantity += unknown;
+      if (known > 0.000001) {
+        result.tracked = (result.tracked ?? 0) + (proceeds - fee) * known / quantity - cost;
         gains.set(date, result.tracked);
-        basis -= cost;
-      }
-      if (lots) {
-        let left = quantity, cost = 0;
-        while (left > 0.000001 && lots.length) {
-          const used = Math.min(left, lots[0].quantity);
-          cost += used * lots[0].price; left -= used; lots[0].quantity -= used;
-          if (lots[0].quantity < 0.000001) lots.shift();
-        }
-        result.fifo = (result.fifo ?? 0) + proceeds - cost - fee;
       }
       held -= quantity;
-      if (held < 0.000001) { held = 0; basis = 0; }
+      if (held < 0.000001) held = 0;
     }
     result.history = [...gains].map(([date, realized]) => ({ date, realized: round(realized) }));
     result.proceedsHistory = [...receipts].map(([date, proceeds]) => ({ date, proceeds: round(proceeds) }));
-    for (const key of ['soldQuantity', 'proceeds', 'unknownQuantity', 'tracked', 'fifo']) result[key] = round(result[key]);
-    if (result.warnings) result.fifo = null;
-    if (result.tracked !== null && openingAverage > 0 && opening > 0) {
-      result.estimated = opened.openAvgEstimated === true;
-      result.note = String(opened.openAvgNote || '');
-    }
+    for (const key of ['soldQuantity', 'proceeds', 'unknownQuantity', 'tracked']) result[key] = round(result[key]);
     result.complete = result.sales > 0 && !result.unknownQuantity && !result.warnings;
     return result;
   }
@@ -407,9 +449,15 @@
     const sheetConnected = Object.hasOwn(moomae || {}, 'kis_sheet');
     const oldKis = num(moomae?.seed_flow?.cur_kis);
     // Replace the KIS contribution, including its recorded cash, exactly once.
-    const current = sheetConnected ? storedCurrent !== null && oldKis !== null && kisPosition.cost !== null && kisPosition.cash !== null
+    const recorded = sheetConnected ? storedCurrent !== null && oldKis !== null && kisPosition.cost !== null && kisPosition.cash !== null
       ? storedCurrent - oldKis + kisPosition.cost + kisPosition.cash : null : storedCurrent;
-    const portfolios = array(moomae?.portfolios).filter(item => !item.ended);
+    // Partial sales of open cycles reach totalSeed only when the cycle closes.
+    const portfolios = array(moomae?.portfolios).filter(item => !item.ended).map(item => {
+      const cycle = moomaeOpenCycle(item, date);
+      return { symbol: item.symbol, hold_qty: cycle.quantity, avg_price: cycle.average, gain: cycle.gain };
+    });
+    const openGain = portfolios.some(item => item.gain === null) ? null : portfolios.reduce((sum, item) => sum + item.gain, 0);
+    const current = recorded === null || openGain === null ? null : recorded + openGain;
     const kisLot = moomae?.seed_flow?.wash_snapshot?.kis;
     const kisAsOf = kisPosition.asOf;
     if (kisAsOf) portfolios.push({ symbol: sheetConnected ? 'SOXL' : kisLot.symbol, hold_qty: kisPosition.quantity, avg_price: kisPosition.average });
@@ -426,7 +474,7 @@
     }
     const cash = current === null || !costKnown ? null : current - future - cost;
     return { initial, manual, kis, seed, cash, equity: moomae && marketKnown ? equity : null,
-      assets: cash === null || !marketKnown ? null : equity + cash, current, kisAsOf,
+      assets: cash === null || !marketKnown ? null : equity + cash, current, openGain, kisAsOf,
       kisSource:kisPosition.source || 'legacy-copy', kisQuantity:kisPosition.quantity,
       kisCash:kisPosition.cash ?? null, kisCheckedAt:kisPosition.checkedAt || null };
   }
@@ -478,8 +526,8 @@
       const value = moomaeValuation(invest, moomae, date, prices);
       add('moomae', value, {
         quality: value.kisAsOf && value.kisAsOf < date ? 'estimated' : 'observed',
-        note: value.kisAsOf ? `한투 ${value.kisSource === 'google-sheet' ? '구글시트 확인본' : '과거 복사본'} ${value.kisAsOf} 기준`
-          : '계좌 원금 및 확인된 입출금 기준 · 현재시드에 반영된 실현손익 포함',
+        note: (value.kisAsOf ? `한투 ${value.kisSource === 'google-sheet' ? '구글시트 확인본' : '과거 복사본'} ${value.kisAsOf} 기준`
+          : '계좌 원금 및 확인된 입출금 기준 · 현재시드에 반영된 실현손익 포함') + (value.openGain ? ' · 진행 중 사이클 부분매도 반영' : ''),
         feesKnown: false
       });
     }

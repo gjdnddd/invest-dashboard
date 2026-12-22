@@ -183,16 +183,21 @@
       ['완료 사이클', result.completed],
       ['진행 중 사이클 부분매도', result.partial],
       ['한투 시드', kis.seed],
-      [kis.postWash ? '한투 워시세일 조정 후 보유원가' : '한투 보유원가', kis.cost],
+      // Cost and unrealized P/L use the same lots as the realized figure whenever they are known.
+      [kis.fifo ? '한투 보유원가 (선입선출)' : kis.source === 'google-sheet' ? '한투 보유원가 (이동평균)' : kis.postWash ? '한투 워시세일 조정 후 보유원가' : '한투 보유원가', kis.fifo ? kis.fifo.cost : kis.cost],
       ['한투 보유 평가액', kis.equity],
-      ['한투 보유 평가손익', kis.unrealized],
+      ['한투 보유 평가손익', kis.fifo && kis.equity !== null ? kis.equity - kis.fifo.cost : kis.unrealized],
       [kis.realizedComplete || kis.realized === null ? '한투 실현손익' : '한투 실현손익 (확인분)', kis.realized],
+      ...(kis.source === 'google-sheet' && !kis.fifo && kis.averageRealized !== null ? [['참고: 시트 누적수익 (이동평균)', kis.averageRealized]] : []),
       ...(kis.segmentRealized == null ? [] : [['└ 이전 원금 구간 합계', kis.realized - kis.segmentRealized], ['└ 현재 원금 구간', kis.segmentRealized]]),
       ['실현손익 합계', result.total]
     ];
     const notes = [
       kis.asOf ? '한투 보유 기준일 ' + kis.asOf : '',
-      !kis.realizedComplete ? '한투 실현손익 합계에는 매도대금·워시세일 조정원가·수수료가 확인된 원장이 필요합니다.' : '',
+      '진행 중 사이클의 매도는 먼저 산 주식부터 판 것으로 계산합니다(선입선출). 완료 사이클은 mmNoti 기록값입니다.',
+      kis.fifo ? '한투는 시트의 수량·평단·누적수익 변화로 매수가와 매도대금을 역산합니다. 주문과 보유 현황의 평단은 이동평균 그대로입니다.' : '',
+      kis.source === 'google-sheet' && !kis.fifo && kis.asOf ? '시트 확인본에 첫 매수부터의 기록이 없어 한투 실현손익을 선입선출로 계산할 수 없습니다.' : '',
+      kis.source !== 'google-sheet' && !kis.realizedComplete ? '한투 실현손익 합계에는 매도대금·워시세일 조정원가·수수료가 확인된 원장이 필요합니다.' : '',
       result.warnings && moomae ? 'mmNoti 거래일·수량·원가를 대조해야 하는 기록이 있습니다.' : ''
     ].filter(Boolean);
     const name = result.warnings ? 'mmNoti 실현손익 (확인분)' : 'mmNoti 실현손익 (거래일 기준)';
@@ -211,24 +216,21 @@
     else if (!result.recorded) notes.push('전략 원장을 아직 불러오지 못했습니다.');
     else if (result.sales) {
       const shares = value => value.toLocaleString('ko-KR') + '주';
-      const label = '실현손익' + (result.tracked === null ? '' : !result.complete ? ' (확인분)' : result.estimated ? ' (추정)' : '');
+      const label = '실현손익' + (result.tracked === null ? '' : !result.complete ? ' (확인분)' : '');
       rows.push([label,
         result.tracked === null ? '미확인' : money(result.tracked, currency)],
       ['매도대금 합계', money(result.proceeds, currency)], ['매도 수량', shares(result.soldQuantity)]);
       if (result.unknownQuantity) rows.push(['매입원가 미확인 매도 수량', shares(result.unknownQuantity)]);
-      if (result.openingQuantity > 0) rows.push(['기록 시작 전 보유 수량', shares(result.openingQuantity)],
-        ['기록 시작 전 보유 평단' + (result.estimated ? ' (추정)' : ''), result.openingAverage > 0 ? money(result.openingAverage, currency) : '미확인']);
-      if (result.fifo !== null) rows.push(['참고: 선입선출 기준 실현손익', money(result.fifo, currency)]);
-      notes.push('이동평균 매입원가와 기록된 수수료를 차감합니다.');
-      if (result.note) notes.push(result.note);
-      if (result.unknownQuantity) notes.push('매매 기록 이전에 보유하던 수량의 평단이 없어 해당 매도의 실현손익은 계산하지 않습니다.');
+      if (result.openingQuantity > 0) rows.push(['기록 시작 전 보유 수량', shares(result.openingQuantity)]);
+      notes.push('먼저 산 주식부터 판 것으로 보고(선입선출) 매입원가와 기록된 수수료를 차감합니다.');
+      if (result.unknownQuantity) notes.push('매매 기록 이전에 보유하던 수량의 매입가가 없어 해당 매도의 실현손익은 계산하지 않습니다.');
     } else if (!result.warnings) notes.push('현재 원장에 매도 기록이 없습니다.');
     if (result.warnings) notes.push('거래일·수량·원가를 대조해야 하는 기록이 있습니다.');
     if (['tcycle','scycle'].includes(id)) notes.push('초기화 이전 사이클의 실현손익은 포함하지 않습니다.');
     const proceedsOnly = result.tracked === null && result.sales > 0;
     return { rows, notes, history: proceedsOnly ? result.proceedsHistory : result.history,
       series: [{ color: '#fbbf24', ...(proceedsOnly ? { key: 'proceeds', name: '누적 매도대금 (실현손익 아님)' }
-        : { key: 'realized', name: !result.complete ? '실현손익 (확인분)' : result.estimated ? '실현손익 (추정)' : '실현손익 (거래일 기준)' }) }] };
+        : { key: 'realized', name: result.complete ? '실현손익 (거래일 기준)' : '실현손익 (확인분)' }) }] };
   }
   function renderRealized(inputs = currentStrategyInputs()) {
     const strategy = E.STRATEGIES.find(item => item.id === $('trend-strategy').value);
