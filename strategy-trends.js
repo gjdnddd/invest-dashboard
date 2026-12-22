@@ -246,6 +246,15 @@
       ? chart(history, view.series.map(s => ({ ...s, step: true })), strategy.currency) : '';
   }
 
+  // VR only: cumulative FIFO realized P/L as of each recorded date. It is already part of the total P/L.
+  // Returns null unless every recorded sale has a known cost, so no partial figure is drawn.
+  function withRealized(id, rows, inputs) {
+    if (id !== 'vr') return null;
+    const result = E.strategyRealized(id, inputs, inputs.date);
+    if (!result.complete) return null;
+    return rows.map(p => ({ ...p, realized: result.history.filter(h => h.date <= p.date).at(-1)?.realized ?? 0 }));
+  }
+
   function render() {
     renderRealized();
     const id=$('trend-strategy').value, s=E.STRATEGIES.find(s=>s.id===id);
@@ -254,10 +263,13 @@
     const rows=db.snapshots.filter(p=>p.strategy===id&&filter(p)).sort((a,b)=>a.date.localeCompare(b.date));
     const moneySeries=[{key:'assets',name:'평가액 + 예수금',color:'#60a5fa'},{key:'seed',name:'배정 시드',color:'#c4b5fd'},{key:'profit',name:'전체 손익',color:'#34d399'}];
     const events=[...E.moomaeEvents(currentStrategyInputs().moomae),...db.seedChanges,...(db.vrEvents||[]),...(db.hardEvents||[])].filter(e=>e.strategy===id&&filter(e));
-    $('trend-money-chart').innerHTML=chart(rows,moneySeries,s.currency,false,events);
+    const realizedRows=withRealized(id,rows,currentStrategyInputs());
+    if(realizedRows) moneySeries.push({key:'realized',name:'실현손익 (전체 손익에 포함)',color:'#fbbf24',step:true});
+    $('trend-money-chart').innerHTML=chart(realizedRows||rows,moneySeries,s.currency,false,events);
     $('trend-rate-chart').innerHTML=chart(rows,[{key:'rate',name:'시드 대비 수익률',color:'#fbbf24'}],s.currency,true,events);
     $('trend-events').innerHTML=events.sort((a,b)=>a.date.localeCompare(b.date)).map(e=>`<li>${esc(e.date)} · ${e.note?.includes('매수')?'매수':e.amount>0?'입금':'출금'} ${e.amount>0?'+':''}${money(e.amount,s.currency)} ${esc(e.note||e.source||'')}</li>`).join('')||'<li>확인된 시드 변경 없음</li>';
-    $('trend-records').innerHTML=rows.slice().reverse().slice(0,100).map(p=>`<tr><td>${esc(p.date)}<small>${p.quality==='estimated'?'추정':p.sparse?'비정기 관측':'관측'}${p.feesKnown===false?' · 비용 미확인':''}</small></td><td>${money(p.seed,s.currency)}</td><td>${money(p.profit,s.currency)}</td><td>${p.rate===null?'—':p.rate.toFixed(2)+'%'}</td></tr>`).join('');
+    $('trend-record-head').innerHTML=['기준일','시드','전체 손익',...(realizedRows?['실현손익']:[]),'수익률'].map(h=>'<th>'+h+'</th>').join('');
+    $('trend-records').innerHTML=(realizedRows||rows).slice().reverse().slice(0,100).map(p=>`<tr><td>${esc(p.date)}<small>${p.quality==='estimated'?'추정':p.sparse?'비정기 관측':'관측'}${p.feesKnown===false?' · 비용 미확인':''}</small></td><td>${money(p.seed,s.currency)}</td><td>${money(p.profit,s.currency)}</td>${realizedRows?`<td>${money(p.realized,s.currency)}</td>`:''}<td>${p.rate===null?'—':p.rate.toFixed(2)+'%'}</td></tr>`).join('');
     const total=E.totalAssets(db.snapshots,{...historicalFx,...db.fxRates}).filter(filter);
     $('trend-total-chart').innerHTML=chart(total,[
       {key:'total',name:'총자산 (KRW)',color:'#fbbf24'},
@@ -291,7 +303,7 @@
   <div class="trend-card"><h3>총자산 추이</h3><div id="trend-total-chart"></div><p>왼쪽 KRW, 오른쪽 USD. 점선 구간은 추정 기록이 포함된 구간입니다. 각 기록일에 저장된 환율 또는 해당 날짜의 공표 환율로 환산합니다. 환율이 비어 있는 날은 총합에 공백으로 표시합니다.</p></div>
   <details class="trend-card"><summary>달러·원화 전략 합산</summary><p>각 합산 기준일 이전의 전략별 최신 기록을 모아 합산합니다. 당일 기록이 없으면 이전 값을 유지하므로 모든 전략을 같은 날 평가한 금액은 아닙니다. 사용한 기록의 날짜와 경과일은 아래 표에서 확인할 수 있습니다. 첫 기록 이전 전략과 기록이 없는 전략은 제외하며 별도로 표시합니다.</p><div id="trend-aggregate-USD"></div><div id="trend-aggregate-KRW"></div></details>
   <details class="trend-card"><summary>시드 증감 기록</summary><p>증가분은 양수, 감소분은 음수로 입력합니다. 무매와 VR은 각 Gist에 기록된 입출금 이력을 사용합니다.</p><form id="trend-seed-form"><select id="trend-seed-strategy" aria-label="시드 변경 전략">${E.STRATEGIES.filter(s=>!['moomae','vr'].includes(s.id)).map(s=>`<option value="${s.id}">${s.name}</option>`).join('')}</select><input type="date" id="trend-seed-date" required aria-label="적용일"><input type="number" step="0.01" id="trend-seed-amount" required placeholder="시드 증감액 (+/−)" aria-label="시드 증감액"><input id="trend-seed-note" maxlength="200" placeholder="변경 사유" aria-label="변경 사유"><button type="submit">시드 변경 저장</button></form></details>
-  <details class="trend-card"><summary>선택 전략 기록표 · 최근 100개</summary><div class="trend-table-wrap"><table class="trend-table"><thead><tr><th>기준일</th><th>시드</th><th>전체 손익</th><th>수익률</th></tr></thead><tbody id="trend-records"></tbody></table></div></details>`;
+  <details class="trend-card"><summary>선택 전략 기록표 · 최근 100개</summary><div class="trend-table-wrap"><table class="trend-table"><thead><tr id="trend-record-head"></tr></thead><tbody id="trend-records"></tbody></table></div></details>`;
   $('tab-overview').parentNode.appendChild(section);
   const style=document.createElement('style');style.textContent=`.trend-card{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:16px;font-size:14px;line-height:1.6}.trend-card h2{font-size:19px;font-weight:700}.trend-card h3{font-size:16px;font-weight:600;margin:12px 0}.trend-card p{color:#94a3b8;margin:10px 0}.trend-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.trend-card button,.trend-card select,.trend-card input:not([type=checkbox]){background:#0f172a;border:1px solid #475569;border-radius:8px;padding:8px 10px;color:#f1f5f9;min-height:40px;max-width:100%;font-size:14px}.trend-card button{cursor:pointer}.trend-card button:hover{border-color:#60a5fa}.trend-card summary{cursor:pointer;font-weight:600}.trend-card svg{width:100%;height:auto;margin-top:12px}.trend-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:13px}.trend-table-wrap{overflow-x:auto}.trend-table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:13px}.trend-table th,.trend-table td{padding:9px 7px;text-align:right;border-bottom:1px solid #334155}.trend-table th:first-child,.trend-table td:first-child{text-align:left}.trend-table small{display:block;color:#94a3b8;font-size:12px}.trend-up{color:#6ee7b7}.trend-down{color:#fca5a5}.trend-empty{padding:28px 0;text-align:center}.trend-check{display:flex;gap:8px;align-items:flex-start;margin:12px 0}#trend-seed-form{display:flex;flex-direction:column;gap:10px;margin-top:12px}#trend-status{font-size:13px}`;document.head.appendChild(style);
   $('trend-load').onclick=load;$('trend-save').onclick=save;
