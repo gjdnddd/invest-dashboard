@@ -276,6 +276,78 @@
       total: tracked !== null && !warnings && kisComplete ? round(tracked + kisRealized) : null };
   }
 
+  function vrTradeDate(trade) {
+    const parts = String(trade.date || '').match(/^(\d{1,2})\/(\d{1,2})$/);
+    if (!parts) return dateOnly(trade.date);
+    const suffix = parts.slice(1).map(p => p.padStart(2, '0')).join('-');
+    if (trade.year) return dateOnly(trade.year + '-' + suffix);
+    const entered = num(trade.timestamp);
+    if (entered === null) return null;
+    // A December trade entered in January belongs to the previous year.
+    const year = new Date(entered).getUTCFullYear(), date = dateOnly(year + '-' + suffix);
+    return date && Date.parse(date) > entered + 7 * 86400000 ? dateOnly(year - 1 + '-' + suffix) : date;
+  }
+
+  // Moving-average realized P/L of recorded sales, net of recorded fees (same rule as Moomae).
+  // Shares held before the first trade have no recorded cost, so sales that draw on them stay
+  // unknown until the position is closed or an opening average is supplied.
+  function strategyRealized(id, { invest, vr } = {}, asOf) {
+    let source = null, opening = 0, openingAverage = null, warnings = false;
+    if (id === 'vr' && vr) {
+      source = array(vr.vr_trades).map(t => ({ ...t, date: vrTradeDate(t), ordered: true }));
+      const signed = t => (t.type === '매수' ? 1 : -1) * num(t.qty);
+      const first = source[0], shares = num(vr.vr_shares);
+      opening = shares === null ? null : round(shares - source.reduce((sum, t) => sum + signed(t), 0));
+      const recorded = num(first?.sharesAfter);
+      if (opening === null || opening < 0 || (recorded !== null && Math.abs(recorded - signed(first) - opening) > 0.000001))
+        warnings = true;
+      openingAverage = num(invest?.seed_ledger?.vr?.openAvg);
+    } else if (LEDGER_LOTS[id] && invest) {
+      source = isHard(id) ? hardRows(invest, id) : array(invest[LEDGER_LOTS[id]]);
+      if (id.startsWith('shard') && array(invest.shard_history).some(r => ![1, 2].includes(Number(r.stage)))) warnings = true;
+    }
+    const result = { recorded: source !== null, sales: 0, soldQuantity: 0, proceeds: null, unknownQuantity: 0,
+      openingQuantity: opening, openingAverage, tracked: null, complete: false, warnings, history: [], proceedsHistory: [] };
+    if (!source) return result;
+
+    const rows = source.map((trade, index) => ({ trade, index, date: dateOnly(trade.date) }));
+    if (rows.some(row => !row.date)) return { ...result, warnings: true };
+    let held = Math.max(0, opening ?? 0), previous = null;
+    let basis = held === 0 ? 0 : openingAverage > 0 ? held * openingAverage : null;
+    const gains = new Map(), receipts = new Map();
+    for (const { trade, date } of rows.filter(row => row.date <= asOf).sort((a, b) => a.date.localeCompare(b.date) || a.index - b.index)) {
+      const quantity = num(trade.shares ?? trade.qty), price = num(trade.price), fee = num(trade.fee) ?? 0;
+      const buy = ['buy', '매수'].includes(trade.type), sell = ['sell', '매도'].includes(trade.type);
+      if (!(quantity > 0) || !(price > 0) || fee < 0 || (!buy && !sell) || (sell && quantity > held + 0.000001)) { result.warnings = true; break; }
+      // Without an entry order, same-day buys and sales have an ambiguous average.
+      if (!trade.ordered && previous?.date === date && previous.buy !== buy) result.warnings = true;
+      previous = { date, buy };
+      if (buy) {
+        held += quantity;
+        if (basis !== null) basis += quantity * price + fee;
+        continue;
+      }
+      const proceeds = num(trade.amount) ?? quantity * price;
+      result.sales++; result.soldQuantity += quantity;
+      result.proceeds = (result.proceeds ?? 0) + proceeds;
+      receipts.set(date, result.proceeds);
+      if (basis === null) result.unknownQuantity += quantity;
+      else {
+        const cost = basis * quantity / held;
+        result.tracked = (result.tracked ?? 0) + proceeds - cost - fee;
+        gains.set(date, result.tracked);
+        basis -= cost;
+      }
+      held -= quantity;
+      if (held < 0.000001) { held = 0; basis = 0; }
+    }
+    result.history = [...gains].map(([date, realized]) => ({ date, realized: round(realized) }));
+    result.proceedsHistory = [...receipts].map(([date, proceeds]) => ({ date, proceeds: round(proceeds) }));
+    for (const key of ['soldQuantity', 'proceeds', 'unknownQuantity', 'tracked']) result[key] = round(result[key]);
+    result.complete = result.sales > 0 && !result.unknownQuantity && !result.warnings;
+    return result;
+  }
+
   function moomaeValuation(invest, moomae, date, prices = {}) {
     const manual = num(moomae?.seed_flow?.initial_manual);
     const kisPosition = kisMoomaePosition(moomae, date, prices);
@@ -449,5 +521,5 @@
         quality: left.quality === 'estimated' || right.quality === 'estimated' ? 'estimated' : 'observed'};
     });
   }
-  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, LEGACY_MOOMAE_SEED, baseSeed, ledgerValuation, vrValuation, moomaeValuation, kisMoomaePosition, moomaeRealized, moomaeEvents, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, hardSeed, DEFAULT_SEED_LEDGER, isHard, hardRows, migrateShard, build, upsert, mergeCandidate, aggregate, totalAssets };
+  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, LEGACY_MOOMAE_SEED, baseSeed, ledgerValuation, vrValuation, moomaeValuation, kisMoomaePosition, moomaeRealized, strategyRealized, moomaeEvents, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, hardSeed, DEFAULT_SEED_LEDGER, isHard, hardRows, migrateShard, build, upsert, mergeCandidate, aggregate, totalAssets };
 });
