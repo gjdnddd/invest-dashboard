@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const {E,get,gist,read,prices,quote}=require('./strategy-io.cjs');
 const args=process.argv.slice(2),option=name=>args.includes(name)?args[args.indexOf(name)+1]:undefined;
 const out=option('--out'),maxPages=Number(option('--max-pages'))||50;
-const only=option('--dates')?.split(',');
+const only=option('--dates')?.split(','),sheetFile=option('--kis-sheet');
 // Same basis as the weekly recorder: KIS holdings come only from the confirmed sheet.
 // Revisions before the principal split (seed_flow) borrow the later split. That is sound only
 // while no cycle has closed since the valuation date, because closing changes totalSeed.
@@ -34,7 +34,7 @@ async function main(){
   if(!out)throw Error('--out <candidate.json> 필요');
   if(only?.some(d=>!/^\d{4}-\d{2}-\d{2}$/.test(d)))throw Error('--dates YYYY-MM-DD[,YYYY-MM-DD] 형식 필요');
   const [g,v,m]=await Promise.all([gist(E.MAIN_GIST),gist(E.VR_GIST),gist(E.MUMAE_GIST)]);
-  const [invest,vr,moomae,sheet,existing]=await Promise.all([read(g,'invest_data.json'),read(v,'vr_data.json'),read(m,'mumae_data.json'),read(g,'kis_sheet.json'),read(g,E.FILE)]);
+  const [invest,vr,moomae,sheet,existing]=await Promise.all([read(g,'invest_data.json'),read(v,'vr_data.json'),read(m,'mumae_data.json'),sheetFile?JSON.parse(fs.readFileSync(sheetFile,'utf8')):read(g,'kis_sheet.json'),read(g,E.FILE)]);
   let db=existing?E.migrateShard(E.validate(existing),invest):E.empty();
   db.vrEvents=E.vrEvents(vr);db.hardEvents=E.hardEvents(invest);
   const points=[];

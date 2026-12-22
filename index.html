@@ -4484,6 +4484,21 @@
     // 총자산 지도 입력값: 이 기기에 있는 키만 넣는다(fetchInvestData가 같은 키를 받아 덮어씀)
     NW_KEYS.forEach(k => { const v = ls(k); if (v) { try { data[k] = JSON.parse(v); } catch (_) {} } });
     try {
+      // VR 원가 항목을 아직 받지 못한 기기의 저장이 Gist의 항목을 지우지 않게 한다.
+      if (!data.seed_ledger?.vr) {
+        const current = await fetch(`https://api.github.com/gists/${id}`, { cache: 'no-store',
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' } });
+        if (!current.ok) {
+          if (current.status === 401) showGistAuthError();
+          return pushFailed(`저장 전 확인 실패 (${current.status})`);
+        }
+        const text = await readStrategyGistFile(await current.json(), 'invest_data.json');
+        const ledger = StrategyEngine.keepVrLedger(data.seed_ledger, text ? JSON.parse(text).seed_ledger : null);
+        if (ledger) {
+          data.seed_ledger = ledger;
+          localStorage.setItem('seed_ledger', JSON.stringify(ledger));
+        }
+      }
       const res = await fetch(`https://api.github.com/gists/${id}`, {
         method: 'PATCH',
         headers: {

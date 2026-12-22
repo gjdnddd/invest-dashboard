@@ -64,3 +64,38 @@ test('S hard stages are separate and strategies without a trade ledger are not z
     assert.equal(result.tracked, null);
   }
 });
+test('an estimated opening average is labelled and opening lots drive the FIFO reference', () => {
+  const vr = { vr_shares:95, vr_trades:[trade('01/10','매도',15,30,85), trade('02/10','매수',10,20,95)] };
+  const opened = { openAvg:20, openAvgEstimated:true, openAvgNote:'가정', openLots:[{ quantity:10, price:28 }, { quantity:90, price:19 }] };
+  const run = ledger => E.strategyRealized('vr', { vr, invest:{ seed_ledger:{ vr:ledger } } }, at);
+  const result = run(opened);
+  assert.equal(result.tracked, 150);
+  assert.equal(result.fifo, 450 - 280 - 95);
+  assert.equal(result.estimated, true);
+  assert.equal(result.note, '가정');
+  assert.equal(run({ ...opened, openLots:[{ quantity:10, price:28 }] }).fifo, null);
+  assert.equal(run({ openAvg:20 }).estimated, false);
+});
+test('saving from a device without VR cost fields keeps the remote fields', () => {
+  const remote = { vr:{ openAvg:20 }, tcore:{ seed:1 } };
+  assert.deepEqual(E.keepVrLedger({ tcore:{ seed:2 } }, remote), { tcore:{ seed:2 }, vr:{ openAvg:20 } });
+  assert.deepEqual(E.keepVrLedger(undefined, remote), remote);
+  assert.deepEqual(E.keepVrLedger({ vr:{ openAvg:21 } }, remote), { vr:{ openAvg:21 } });
+  assert.deepEqual(E.keepVrLedger({ tcore:{} }, null), { tcore:{} });
+  const invest = { seed_ledger:remote };
+  assert.equal(E.baseSeed(invest, 'vr'), null);
+});
+test('KIS realized gains accumulate across principal segments; older sheets keep working', () => {
+  const row = (d, realized, realizedTotal) => ({ asOf:d, recordedAt:d+'T10:00:00+09:00', valuationDate:d, quantity:0, average:0, cash:100, realized, realizedTotal });
+  const moomae = records => ({ portfolios:[{ cycles:[{ end:'2026-01-02', profit:50 }], ended:true, acc_profit:50 }], kis_sheet:{ version:1, records } });
+  const sheet = [row('2026-01-01',0,0), row('2026-01-05',30,30), row('2026-01-06',30,30), row('2026-01-07',0,30), row('2026-01-08',-10,20)];
+  const result = E.moomaeRealized(moomae(sheet), at);
+  assert.equal(result.kis.realized, 20);
+  assert.equal(result.kis.segmentRealized, -10);
+  assert.equal(result.total, 70);
+  assert.deepEqual(result.kis.history, [{ date:'2026-01-05', realized:30 }, { date:'2026-01-08', realized:20 }]);
+  assert.equal(E.moomaeRealized(moomae(sheet), '2026-01-06').total, 80);
+  const old = E.moomaeRealized(moomae([row('2026-01-08',-10,undefined)]), at);
+  assert.equal(old.kis.realized, -10);
+  assert.deepEqual(old.kis.history, []);
+});
