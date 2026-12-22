@@ -258,6 +258,9 @@
   function render() {
     renderRealized();
     const id=$('trend-strategy').value, s=E.STRATEGIES.find(s=>s.id===id);
+    // VR shows its realized card right under the money chart, on its own scale.
+    const anchor=id==='vr'?$('trend-money-chart'):$('trend-strategy').closest('.trend-card');
+    if(anchor.nextElementSibling!==$('trend-realized')) anchor.after($('trend-realized'));
     const months=Number($('trend-period').value), cutoff=new Date();cutoff.setMonth(cutoff.getMonth()-months);
     const filter=p=>!months||p.date>=cutoff.toISOString().slice(0,10);
     const rows=db.snapshots.filter(p=>p.strategy===id&&filter(p)).sort((a,b)=>a.date.localeCompare(b.date));
