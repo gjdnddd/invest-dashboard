@@ -265,15 +265,8 @@
       if(!loaded)throw new Error('최신 자료를 먼저 불러와 주세요');
       const f=input.files[0];if(!f)return;if(f.size>8*1024*1024)throw new Error('8MB 이하의 추이 파일만 지원합니다');
       const candidate=E.migrateShard(E.validate(JSON.parse(await f.text())),currentStrategyInputs().invest);
-      const fresh=candidate.snapshots.filter(p=>{
-        const prior=db.snapshots.find(x=>x.strategy===p.strategy&&x.date===p.date);
-        if(!prior)return true;
-        if(['seed','profit','assets','rate'].some(k=>prior[k]!==p[k]))throw new Error('기존 기록과 충돌하는 복원 후보입니다');
-        return false;
-      });
-      const next=E.upsert(db,fresh);
-      next.vrEvents=candidate.vrEvents||db.vrEvents;next.hardEvents=candidate.hardEvents||db.hardEvents;next.backfillReport=candidate.backfillReport;
-      db=next;staged=true;$('trend-save').textContent='복원 후보 이력 저장';render();status(`복원 후보 ${fresh.length}개 추가 미리보기 · 아직 Gist에 저장하지 않았습니다`);
+      const {next,added}=E.mergeCandidate(db,candidate);
+      db=next;staged=true;$('trend-save').textContent='복원 후보 이력 저장';render();status(`복원 후보 ${added}개 추가 미리보기 · 아직 Gist에 저장하지 않았습니다`);
     }catch(e){status(e.message,true);}finally{input.value='';}
   };
   $('trend-strategy').onchange=render;$('trend-period').onchange=render;$('trend-seed-form').onsubmit=changeSeed;$('trend-seed-date').value=today();

@@ -402,6 +402,21 @@
     next.snapshots.sort((a,b) => a.date.localeCompare(b.date) || a.strategy.localeCompare(b.strategy));
     return validate(next);
   }
+  // Restored candidate = current history + only its missing points and exchange rates.
+  function mergeCandidate(db, candidate) {
+    const fresh = candidate.snapshots.filter(p => {
+      const prior = db.snapshots.find(x => x.strategy === p.strategy && x.date === p.date);
+      if (!prior) return true;
+      if (['seed','profit','assets','rate'].some(k => prior[k] !== p[k])) throw new Error('기존 기록과 충돌하는 복원 후보입니다');
+      return false;
+    });
+    const next = upsert(db, fresh);
+    next.vrEvents = candidate.vrEvents || db.vrEvents;
+    next.hardEvents = candidate.hardEvents || db.hardEvents;
+    next.backfillReport = candidate.backfillReport;
+    if (candidate.fxRates) next.fxRates = { ...candidate.fxRates, ...db.fxRates };
+    return { next: validate(next), added: fresh.length };
+  }
   function aggregate(points, currency, valuationDates = null) {
     const ids = STRATEGIES.filter(s => s.currency === currency).map(s => s.id);
     const history = points.filter(p => ids.includes(p.strategy)).slice().sort((a,b)=>a.date.localeCompare(b.date));
@@ -434,5 +449,5 @@
         quality: left.quality === 'estimated' || right.quality === 'estimated' ? 'estimated' : 'observed'};
     });
   }
-  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, LEGACY_MOOMAE_SEED, baseSeed, ledgerValuation, vrValuation, moomaeValuation, kisMoomaePosition, moomaeRealized, moomaeEvents, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, hardSeed, DEFAULT_SEED_LEDGER, isHard, hardRows, migrateShard, build, upsert, aggregate, totalAssets };
+  return { MAIN_GIST, VR_GIST, MUMAE_GIST, FILE, STRATEGIES, LEGACY_MOOMAE_SEED, baseSeed, ledgerValuation, vrValuation, moomaeValuation, kisMoomaePosition, moomaeRealized, moomaeEvents, num, array, empty, validate, seedAt, point, ledger, vrEvents, hardEvents, seedLedger, hardSeed, DEFAULT_SEED_LEDGER, isHard, hardRows, migrateShard, build, upsert, mergeCandidate, aggregate, totalAssets };
 });

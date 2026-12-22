@@ -48,12 +48,13 @@
 
 ## 주간 기록
 
-Node 24, GitHub CLI 사용. 다음 명령은 기본적으로 읽기만 수행한다.
+Node 24, GitHub CLI 사용. GitHub CLI가 없으면 읽기는 환경변수 `GH_TOKEN`을 사용한 GET으로 대신한다. 쓰기에는 GitHub CLI가 필요하다. 다음 명령은 기본적으로 읽기만 수행한다.
 
 ```powershell
 node --test tests/strategy-engine.test.cjs
 node scripts/record-strategies.cjs --preview-latest --out <scratch-path>/latest.json
 node scripts/backfill-strategies.cjs --out <scratch-path>/candidate.json --max-pages 50
+node scripts/backfill-strategies.cjs --dates YYYY-MM-DD,YYYY-MM-DD --out <scratch-path>/candidate.json
 ```
 
 자동화는 월요일 07:00 KST에 직전 금요일 또는 그 이전 미국 거래일의 비수정 종가로 달러 전략을 기록한다. `.github/workflows/strategy-history.yml`은 기본 브랜치에 반영되고 `STRATEGY_GIST_TOKEN` 시크릿이 준비되어야 작동한다. Gist 소유 계정에서 발급한 Gist 쓰기 권한이 있는 전용 자격 증명을 사용한다. 시크릿이 없으면 자동기록은 실패로 표시된다. 시크릿 설정 후 Actions의 `Weekly strategy history`를 수동 실행하고 마지막 스냅샷 날짜를 Gist에서 확인한다. 누락된 과거 주차는 과거 복원 명령으로 후보를 만든 뒤 검토한다.
@@ -72,6 +73,10 @@ node scripts/record-strategies.cjs --write
 - S사이클은 원장 초기화가 있었으므로 과거 리비전을 단순 합치지 않는다. 현재 원장 수익은 초기화 이전 사이클 이익을 포함한다고 보장하지 않는다.
 - 국내주식 과거 원금 변경이 확인되지 않은 구간은 현재 시드를 사용한 추정으로 표시한다.
 - 퇴직연금은 당시 보유 내역이 다음 리비전까지 유지됐다고 가정한 추정이다. 국내 휴장일 등 동일 날짜 종가를 확보할 수 없는 구간은 비운다.
+
+- `--dates`는 지정한 평가일의 누락 기록만 후보에 추가하고 같은 평가일의 환율을 함께 담는다. 기존 스냅샷은 변경하지 않는다.
+- 무매 복원은 주간 기록과 같이 `kis_sheet.json`의 평가일 이전 확인본만 사용한다. 확인본이 없는 날짜는 후보에서 제외하고 `backfillReport.issues`에 남긴다. 원금 분리 기록이 없는 과거 리비전에는 현재의 분리값을 적용하며, 평가일 이후 완료된 사이클이 있으면 제외한다.
+- 당시 리비전에 시드 원장이 없으면 고정 시드 기본값을 적용하고 비고에 표시한다. 리비전 저장 후 소급 입력된 거래도 비고에 건수를 표시한다.
 
 ## 배포 및 복원
 
