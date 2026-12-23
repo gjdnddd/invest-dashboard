@@ -19,9 +19,14 @@ jobs:
       - name: Record previous US trading close
         env:
           GH_TOKEN: ${{ secrets.STRATEGY_GIST_TOKEN }}
+          STRATEGY_GIST_ID: ${{ secrets.STRATEGY_GIST_ID }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "::error::Repository Actions secret STRATEGY_GIST_TOKEN is missing. No history was written."
+            exit 1
+          fi
+          if [ -z "$STRATEGY_GIST_ID" ]; then
+            echo "::error::Repository Actions secret STRATEGY_GIST_ID is missing. No history was written."
             exit 1
           fi
           node scripts/record-strategies.cjs --write

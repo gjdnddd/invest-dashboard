@@ -1,7 +1,7 @@
 'use strict';
 // Read-only reconstruction. Writes a reviewable candidate file, never the live Gist.
 const fs=require('node:fs');
-const {E,get,gist,read,prices,quote}=require('./strategy-io.cjs');
+const {E,mainGist,get,gist,read,prices,quote}=require('./strategy-io.cjs');
 const args=process.argv.slice(2),option=name=>args.includes(name)?args[args.indexOf(name)+1]:undefined;
 const out=option('--out'),maxPages=Number(option('--max-pages'))||50;
 const only=option('--dates')?.split(','),sheetFile=option('--kis-sheet');
@@ -33,7 +33,7 @@ function prior(list,date){const end=Date.parse(date+'T23:59:59-05:00');return li
 async function main(){
   if(!out)throw Error('--out <candidate.json> 필요');
   if(only?.some(d=>!/^\d{4}-\d{2}-\d{2}$/.test(d)))throw Error('--dates YYYY-MM-DD[,YYYY-MM-DD] 형식 필요');
-  const [g,v,m]=await Promise.all([gist(E.MAIN_GIST),gist(E.VR_GIST),gist(E.MUMAE_GIST)]);
+  const [g,v,m]=await Promise.all([gist(mainGist()),gist(E.VR_GIST),gist(E.MUMAE_GIST)]);
   const [invest,vr,moomae,sheet,existing]=await Promise.all([read(g,'invest_data.json'),read(v,'vr_data.json'),read(m,'mumae_data.json'),sheetFile?JSON.parse(fs.readFileSync(sheetFile,'utf8')):read(g,'kis_sheet.json'),read(g,E.FILE)]);
   let db=existing?E.migrateShard(E.validate(existing),invest):E.empty();
   db.vrEvents=E.vrEvents(vr);db.hardEvents=E.hardEvents(invest);
@@ -49,11 +49,11 @@ async function main(){
   }
   for(const h of E.array(invest.kstock_history))points.push(E.point('kstock',h.date,Number(invest.kstock_seed),Number(h.eval)+Number(h.cash)-Number(invest.kstock_seed),{source:'국내주식 수동 이력',quality:'estimated',sparse:true,note:'현재 원금 적용 · 과거 원금 변경 미확인',recordedAt:new Date().toISOString()}));
   const histories={};
-  for(const [key,id] of [['main',E.MAIN_GIST],['vr',E.VR_GIST],['moomae',E.MUMAE_GIST]]){
+  for(const [key,id] of [['main',mainGist()],['vr',E.VR_GIST],['moomae',E.MUMAE_GIST]]){
     console.log(`${key} 리비전 목록 확인`);histories[key]=await commits(id,'2026-04-28');
   }
   const cache=new Map(),issues=[];
-  async function revision(key,date,name){const id={main:E.MAIN_GIST,vr:E.VR_GIST,moomae:E.MUMAE_GIST}[key],c=prior(histories[key].all,date);if(!c)return null;const k=id+'/'+c.version;if(!cache.has(k))cache.set(k,await gist(id,c.version));return {data:await read(cache.get(k),name),version:c.version,committedAt:c.committed_at};}
+  async function revision(key,date,name){const id={main:mainGist(),vr:E.VR_GIST,moomae:E.MUMAE_GIST}[key],c=prior(histories[key].all,date);if(!c)return null;const k=id+'/'+c.version;if(!cache.has(k))cache.set(k,await gist(id,c.version));return {data:await read(cache.get(k),name),version:c.version,committedAt:c.committed_at};}
   const end=new Date();end.setUTCDate(end.getUTCDate()-1);
   const dates=only?[...only]:['2026-04-28','2026-08-05','2026-11-15','2026-11-19'];
   if(!only)for(let day=new Date('2026-05-01T00:00:00Z');day<=end;day.setUTCDate(day.getUTCDate()+7))dates.push(day.toISOString().slice(0,10));

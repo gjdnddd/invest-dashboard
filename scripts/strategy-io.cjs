@@ -1,6 +1,11 @@
 'use strict';
 const { execFileSync } = require('node:child_process');
 const E = require('../strategy-engine.js');
+// 주 Gist ID는 코드에 없다. 실행 환경의 STRATEGY_GIST_ID(Actions 비밀값)에서만 읽는다.
+function mainGist() {
+  if (!/^[0-9a-f]{20,64}$/i.test(E.MAIN_GIST)) throw Error('STRATEGY_GIST_ID 환경변수(주 Gist ID)가 없거나 형식이 다릅니다. 기록하지 않았습니다.');
+  return E.MAIN_GIST;
+}
 function github(path, method = 'GET', body) {
   const args = ['api', path, '--method', method];
   if (body) args.push('--input', '-');
@@ -55,13 +60,13 @@ function lastFriday(now=new Date()) {
   return kst.toISOString().slice(0,10);
 }
 async function write(db, original) {
-  const current=await gist(E.MAIN_GIST),content=await readText(current,E.FILE);
+  const current=await gist(mainGist()),content=await readText(current,E.FILE);
   if(content!==original)throw Error('동시 변경 감지: 다시 실행해 주세요');
   const text=JSON.stringify(E.validate(db),null,2);
   let saved;
-  try { saved=github(`gists/${E.MAIN_GIST}`,'PATCH',{files:{[E.FILE]:{content:text}}}); }
+  try { saved=github(`gists/${mainGist()}`,'PATCH',{files:{[E.FILE]:{content:text}}}); }
   catch { throw Error('전략 이력 Gist 쓰기 실패: 시크릿의 Gist 쓰기 권한과 소유자를 확인하세요'); }
   const verified=await read(saved,E.FILE);
   if(JSON.stringify(verified)!==JSON.stringify(db))throw Error('저장 결과 불일치');
 }
-module.exports={E,github,get,gist,readText,read,prices,quote,lastFriday,write};
+module.exports={E,mainGist,github,get,gist,readText,read,prices,quote,lastFriday,write};

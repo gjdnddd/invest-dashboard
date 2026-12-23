@@ -2943,7 +2943,7 @@
   }
 
   function seedChangesKey(id) {
-    return 'strategy_seed_changes:' + (id || StrategyEngine.MAIN_GIST);
+    return 'strategy_seed_changes:' + (id || 'local');
   }
 
   function currentSeedChanges() {
@@ -3786,9 +3786,8 @@
   async function refreshInvestmentGists(syncKey) {
     const { id, token } = getGistConfig();
     renderInvestGistSync();
-    const hasLocalLedger = Object.keys(localLedgerInputs()).some(key => localStorage.getItem(key) !== null);
-    const defaultLedgerLoaded = localStorage.getItem('invest_default_ledger_loaded') === 'true';
-    const readId = id || (!hasLocalLedger || defaultLedgerLoaded ? StrategyEngine.MAIN_GIST : '');
+    // 주 Gist는 기기 설정(gist_id)에서만 읽는다. 설정이 없으면 이 기기 저장값만 보여 준다.
+    const readId = id;
     const revision = id ? null : localInvestmentRevision;
     const [vr, moomae, invest] = await Promise.all([
       fetchVrGist(), fetchMumaeGist(), readId ? fetchInvestData(readId, syncKey, revision) : null,

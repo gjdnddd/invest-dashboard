@@ -10,7 +10,7 @@
   };
   const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year:'numeric', month:'2-digit', day:'2-digit' }).format(new Date());
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const config = () => ({ ...getGistConfig(), id: getGistConfig().id || E.MAIN_GIST });
+  const config = () => getGistConfig();
   function markGistSync() {
     const c = config();
     const key = ['trend_gist_sync', c.id, c.vrId, c.mumaeId].join(':');
@@ -37,6 +37,7 @@
     busy = true; loaded = false; status('전략 원장과 추이 이력을 불러오는 중…');
     try {
       const c = config();
+      if (!c.id) throw new Error('설정에서 Gist ID를 넣어 주세요 · 주 Gist 주소는 기기 설정에서만 읽습니다');
       const [invest, fx] = await Promise.all([loadAllGistData(),
         fetch('fx-history.json').then(r => r.ok ? r.json() : {}).catch(() => ({}))]);
       if (config().id !== c.id) return;
