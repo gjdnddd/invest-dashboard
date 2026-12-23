@@ -12,6 +12,7 @@ test('weekly write preserves financial amounts in Gist while public logs contain
   let saved;
   const io={
     E:{...E,build:()=>[point]},
+    mainGist:()=>'main',
     gist:async id=>({id}),readText:async()=>original,
     read:async()=>({}),prices:async()=>({date}),lastFriday:()=>date,
     quote:async()=>({date,close:1000}),write:async next=>{saved=JSON.parse(JSON.stringify(next));}

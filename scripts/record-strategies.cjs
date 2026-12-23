@@ -1,12 +1,12 @@
 'use strict';
 const fs=require('node:fs');
-const {E,gist,readText,read,prices,quote,lastFriday,write}=require('./strategy-io.cjs');
+const {E,mainGist,gist,readText,read,prices,quote,lastFriday,write}=require('./strategy-io.cjs');
 (async()=>{
   const args=process.argv.slice(2),publish=args.includes('--write');
   const previewLatest=args.includes('--preview-latest');
   if(previewLatest&&publish)throw Error('--preview-latest는 저장할 수 없습니다');
   const dateArg=args.find(x=>/^\d{4}-\d{2}-\d{2}$/.test(x)),target=previewLatest?new Date().toISOString().slice(0,10):dateArg||lastFriday();
-  const [g,v,m,p]=await Promise.all([gist(E.MAIN_GIST),gist(E.VR_GIST),gist(E.MUMAE_GIST),prices(target)]);
+  const [g,v,m,p]=await Promise.all([gist(mainGist()),gist(E.VR_GIST),gist(E.MUMAE_GIST),prices(target)]);
   // The live ledger can only be used for the current reporting week.
   if(dateArg && target!==lastFriday())throw Error('과거 날짜는 현재 원장으로 기록할 수 없습니다. backfill을 사용하세요');
   const [invest,vr,moomae,original]=await Promise.all([read(g,'invest_data.json'),read(v,'vr_data.json'),read(m,'mumae_data.json'),readText(g,E.FILE)]);

@@ -4,7 +4,8 @@
   else root.StrategyEngine = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
-  const MAIN_GIST = '4524dc65d83c480f30d15253e531b3e7';
+  // 주 Gist 주소는 공개 코드에 두지 않는다. 화면은 기기 설정(gist_id), 주간 자동기록은 Actions 비밀값 STRATEGY_GIST_ID에서 읽는다.
+  const MAIN_GIST = (typeof process !== 'undefined' && process.env && process.env.STRATEGY_GIST_ID || '').trim();
   const VR_GIST = 'a7f3ce217b1003560ac4a3ac66772fff';
   const MUMAE_GIST = '41596c39240f37d3d196d42b00316d87';
   const FILE = 'strategy_history_v1.json';
