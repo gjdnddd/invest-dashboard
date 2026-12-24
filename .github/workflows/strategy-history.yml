@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '0 22 * * 0' # Monday 07:00 Asia/Seoul
   workflow_dispatch:
+    inputs:
+      latest_close:
+        description: 'Record the most recent completed US close instead of last Friday (off-cycle line)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -29,4 +34,8 @@ jobs:
             echo "::error::Repository Actions secret STRATEGY_GIST_ID is missing. No history was written."
             exit 1
           fi
-          node scripts/record-strategies.cjs --write
+          if [ "${{ inputs.latest_close }}" = "true" ]; then
+            node scripts/record-strategies.cjs --write --latest-close
+          else
+            node scripts/record-strategies.cjs --write
+          fi
